@@ -1,0 +1,2442 @@
+{
+  "generated_by": "tools/rules from rules/catalogue.toml; do not edit",
+  "version": "0.1",
+  "id_base": 5690000,
+  "rules": [
+    {
+      "code": "leading_whitespace",
+      "status": 400,
+      "n": 1,
+      "section": "SPEC.md §A3",
+      "layer": "head",
+      "rule": "The request starts with the request line itself: no empty lines or whitespace before it.",
+      "why": "RFC 9112 lets a server skip leading empty lines. A reader that doesn't skip them frames the bytes as a different request.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "SMG-019",
+          "title": "Leading CRLF before request line",
+          "path": "corpus/smuggling/SMG-019-leading-crlf",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "leading_whitespace",
+          "request": "\\r\\nGET / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "DQpHRVQgLyBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "bare_lf",
+      "status": 400,
+      "n": 2,
+      "section": "SPEC.md §A3",
+      "layer": "head",
+      "rule": "Every line of the head ends with CRLF. A bare LF is refused.",
+      "why": "RFC 9112 lets a recipient accept a bare LF as a line end, so one parser sees a line break where another sees a character.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["crlf-response-splitting", "funky-chunks-2025", "grav-2026"],
+      "cases": [
+        {
+          "id": "SMG-010",
+          "title": "Bare LF line endings in head",
+          "path": "corpus/smuggling/SMG-010-bare-lf",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bare_lf",
+          "request": "GET / HTTP/1.1\\nHost: example.com\\n\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjEKSG9zdDogZXhhbXBsZS5jb20KCg=="
+        }
+      ]
+    },
+    {
+      "code": "bare_cr",
+      "status": 400,
+      "n": 3,
+      "section": "SPEC.md §A3",
+      "layer": "head",
+      "rule": "A CR anywhere in the head is part of a CRLF. A bare CR is refused.",
+      "why": "RFC 9112 lets a recipient read a bare CR as a space or a line end, so parsers disagree on where a line or field ends.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["crlf-response-splitting"],
+      "cases": []
+    },
+    {
+      "code": "incomplete_head",
+      "status": 400,
+      "n": 4,
+      "section": "SPEC.md §A5.1",
+      "layer": "head",
+      "rule": "The head ends with an empty line (CRLF CRLF). Input without one is refused (a request still arriving is refused at its end).",
+      "why": "A head that never ends leaves each parser to guess where the next request starts.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": [],
+      "cases": []
+    },
+    {
+      "code": "request_line_too_long",
+      "status": 414,
+      "n": 5,
+      "section": "SPEC.md §A2",
+      "layer": "head",
+      "rule": "The request line is at most max_request_line octets (default 8192).",
+      "why": "A limit that one hop enforces and another doesn't makes them see different requests; it also bounds memory (T7).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Uses the default limit; change the number for your profile.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_LINE \"@gt 8192\" \\\n    \"id:5690050,phase:1,deny,status:414,log,t:none,t:length,msg:'Exunique request_line_too_long',tag:'exunique',tag:'exunique/request_line_too_long',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_LINE \"@gt 8192\" \\\n    \"id:5690050,phase:1,deny,status:414,log,t:none,t:length,msg:'Exunique request_line_too_long',tag:'exunique',tag:'exunique/request_line_too_long',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "bad_request_line",
+      "status": 400,
+      "n": 6,
+      "section": "SPEC.md §A3",
+      "layer": "request line",
+      "rule": "The request line is method SP target SP version CRLF, separated by exactly one space each: no tabs, no double spaces.",
+      "why": "Servers split the request line on different whitespace, so the method, target or version one hop sees differs from the next.",
+      "compat": null,
+      "export": "partial",
+      "export_note": "Most servers rebuild REQUEST_LINE after their own parse, so double spaces or tabs may already be gone when the rule runs.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_LINE \"!@rx ^[^ \\t]+ [^ \\t]+ [^ \\t]+$\" \\\n    \"id:5690060,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_request_line',tag:'exunique',tag:'exunique/bad_request_line',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_LINE \"!@rx ^[^ \\t]+ [^ \\t]+ [^ \\t]+$\" \\\n    \"id:5690060,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_request_line',tag:'exunique',tag:'exunique/bad_request_line',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "SMG-020",
+          "title": "Two spaces between method and request target",
+          "path": "corpus/smuggling/SMG-020-double-space-request-line",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_request_line",
+          "request": "GET  / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUICAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "method_not_allowed",
+      "status": 405,
+      "n": 7,
+      "section": "SPEC.md §A3",
+      "layer": "request line",
+      "rule": "The method is one of allowed_methods (default GET HEAD POST PUT DELETE PATCH OPTIONS), matched exactly and case-sensitively. CONNECT and TRACE are never allowed.",
+      "why": "Lowercase or unknown methods are mapped differently by proxies and frameworks; TRACE echoes headers back (cross-site tracing).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Uses the default method list.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_METHOD \"!@rx ^(?:GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS)$\" \\\n    \"id:5690070,phase:1,deny,status:405,log,t:none,msg:'Exunique method_not_allowed',tag:'exunique',tag:'exunique/method_not_allowed',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_METHOD \"!@rx ^(?:GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS)$\" \\\n    \"id:5690070,phase:1,deny,status:405,log,t:none,msg:'Exunique method_not_allowed',tag:'exunique',tag:'exunique/method_not_allowed',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "HDR-016",
+          "title": "Lowercase method get rejected",
+          "path": "corpus/headers/HDR-016-lowercase-method",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "method_not_allowed",
+          "request": "get / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "Z2V0IC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "HDR-017",
+          "title": "TRACE method rejected",
+          "path": "corpus/headers/HDR-017-trace-method",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "method_not_allowed",
+          "request": "TRACE / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "VFJBQ0UgLyBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "bad_version",
+      "status": 505,
+      "n": 8,
+      "section": "SPEC.md §A3",
+      "layer": "request line",
+      "rule": "The version is exactly HTTP/1.1 (case-sensitive). HTTP/1.0 and HTTP/0.9 are refused.",
+      "why": "HTTP/1.0 keep-alive and HTTP/0.9 bodies are framed differently by different servers.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_PROTOCOL \"!@streq HTTP/1.1\" \\\n    \"id:5690080,phase:1,deny,status:505,log,t:none,msg:'Exunique bad_version',tag:'exunique',tag:'exunique/bad_version',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_PROTOCOL \"!@streq HTTP/1.1\" \\\n    \"id:5690080,phase:1,deny,status:505,log,t:none,msg:'Exunique bad_version',tag:'exunique',tag:'exunique/bad_version',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "HDR-018",
+          "title": "HTTP/1.0 version rejected",
+          "path": "corpus/headers/HDR-018-http-1-0",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_version",
+          "request": "GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjANCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "absolute_form",
+      "status": 400,
+      "n": 9,
+      "section": "SPEC.md §A4.1",
+      "layer": "target",
+      "rule": "The target is origin-form (/path?query). absolute-form (http://host/path) is refused.",
+      "why": "A proxy routes by the URL's authority while the back end routes by the Host field, so the two pick different hosts.",
+      "compat": "Accepted when the scheme is http or https, the path is non-empty and the authority equals the Host field after canonicalization; converted to origin-form.",
+      "export": "partial",
+      "export_note": "Engines see what their server passes on: nginx gives ModSecurity only an absolute-form target's path, and Go (Coraza on Caddy) replaces the Host field with its authority, so neither can compare the two. Compat compares the authority with the Host field case-sensitively, so a Host in another case is refused (stricter than check).",
+      "secrules": {
+        "strict": ["SecRule REQUEST_LINE \"@rx ^[^ ]+ [A-Za-z][A-Za-z0-9+.-]*:\" \\\n    \"id:5690090,phase:1,deny,status:400,log,t:none,msg:'Exunique absolute_form',tag:'exunique',tag:'exunique/absolute_form',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_LINE \"@rx ^[^ ]+ [A-Za-z][A-Za-z0-9+.-]*:\" \\\n    \"id:5690090,phase:1,deny,status:400,log,t:none,msg:'Exunique absolute_form',tag:'exunique',tag:'exunique/absolute_form',ver:'exunique/0.1',chain\"\n    SecRule REQUEST_LINE \"!@rx ^[^ ]+ https?://[^/?# ]+/\" \\\n        \"t:none,t:lowercase\"", "SecRule REQUEST_LINE \"@rx ^[^ ]+ https?://([^/?# ]+)/\" \\\n    \"id:5690091,phase:1,deny,status:400,log,t:none,t:lowercase,capture,msg:'Exunique absolute_form',tag:'exunique',tag:'exunique/absolute_form',ver:'exunique/0.1',chain\"\n    SecRule TX:1 \"!@streq %{REQUEST_HEADERS.host}\" \\\n        \"t:none\""]
+      },
+      "attacks": ["host-header-2013"],
+      "cases": [
+        {
+          "id": "PTH-015",
+          "title": "Absolute-form target with mismatched authority and Host",
+          "path": "corpus/path/PTH-015-absolute-form-mismatch",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "absolute_form",
+          "request": "GET http://evil.example/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIGh0dHA6Ly9ldmlsLmV4YW1wbGUvYWRtaW4gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "PTH-016",
+          "title": "Absolute-form target rejected in strict mode even when authority matches Host",
+          "path": "corpus/path/PTH-016-absolute-form-match",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "absolute_form",
+          "request": "GET http://example.com/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIGh0dHA6Ly9leGFtcGxlLmNvbS9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "PTH-016C",
+          "title": "Absolute-form target matching Host converted to origin-form in compat mode",
+          "path": "corpus/path/PTH-016C-absolute-form-match",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET http://example.com/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIGh0dHA6Ly9leGFtcGxlLmNvbS9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K",
+          "canonical_base64": "R0VUIC9hZG1pbiBIVFRQLzEuMQ0KaG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "PTH-020C",
+          "title": "Absolute-form with a scheme other than http/https rejected in compat mode",
+          "path": "corpus/path/PTH-020C-absolute-form-ftp",
+          "modes": "compat",
+          "expect": "reject",
+          "reason": "absolute_form",
+          "request": "GET ftp://example.com/ HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIGZ0cDovL2V4YW1wbGUuY29tLyBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_target_form",
+      "status": 400,
+      "n": 10,
+      "section": "SPEC.md §A4.1",
+      "layer": "target",
+      "rule": "authority-form (host:port) and asterisk-form (*) targets are refused.",
+      "why": "CONNECT-style and OPTIONS * targets are handled by different code paths in each hop.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_LINE \"!@rx ^[^ ]+ (?:/|[A-Za-z][A-Za-z0-9+.-]*://)\" \\\n    \"id:5690100,phase:1,deny,status:400,log,t:none,msg:'Exunique unsupported_target_form',tag:'exunique',tag:'exunique/unsupported_target_form',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_LINE \"!@rx ^[^ ]+ (?:/|[A-Za-z][A-Za-z0-9+.-]*://)\" \\\n    \"id:5690100,phase:1,deny,status:400,log,t:none,msg:'Exunique unsupported_target_form',tag:'exunique',tag:'exunique/unsupported_target_form',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "PTH-018",
+          "title": "Asterisk-form request target rejected",
+          "path": "corpus/path/PTH-018-asterisk-form",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "unsupported_target_form",
+          "request": "OPTIONS * HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "T1BUSU9OUyAqIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "fragment",
+      "status": 400,
+      "n": 11,
+      "section": "SPEC.md §A4.1",
+      "layer": "target",
+      "rule": "The target contains no # (a fragment).",
+      "why": "Some servers cut the target at #, others keep it, so a rule and a router see different paths.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@contains #\" \\\n    \"id:5690110,phase:1,deny,status:400,log,t:none,msg:'Exunique fragment',tag:'exunique',tag:'exunique/fragment',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@contains #\" \\\n    \"id:5690110,phase:1,deny,status:400,log,t:none,msg:'Exunique fragment',tag:'exunique',tag:'exunique/fragment',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "PTH-014",
+          "title": "Fragment identifier in request target rejected",
+          "path": "corpus/path/PTH-014-fragment",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "fragment",
+          "request": "GET /admin#frag HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbiNmcmFnIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "bad_target_char",
+      "status": 400,
+      "n": 12,
+      "section": "SPEC.md §A4.2",
+      "layer": "target",
+      "rule": "Every octet of the target is unreserved, a sub-delimiter other than ;, or one of : @ / ? %. No space, control, backslash, ;, [ ] { } | ^ ` \" < > or octet of 0x80 or more.",
+      "why": "Path parameters (/..;/admin, Orange Tsai 2018), backslashes read as slashes and raw non-ASCII are each read differently by proxies and servers.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx [^A-Za-z0-9._~!$&\\x27()*+,=:@/?%-]\" \\\n    \"id:5690120,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_target_char',tag:'exunique',tag:'exunique/bad_target_char',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx [^A-Za-z0-9._~!$&\\x27()*+,=:@/?%-]\" \\\n    \"id:5690120,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_target_char',tag:'exunique',tag:'exunique/bad_target_char',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["hpp-2009", "orange-tsai-2018", "envoy-istio-2026", "fastify-2026"],
+      "cases": [
+        {
+          "id": "PTH-008",
+          "title": "Semicolon path parameter rejected",
+          "path": "corpus/path/PTH-008-semicolon-param",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_target_char",
+          "request": "GET /admin;/users HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbjsvdXNlcnMgSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "PTH-009",
+          "title": "Dot-dot semicolon path parameter rejected",
+          "path": "corpus/path/PTH-009-dot-dot-semicolon",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_target_char",
+          "request": "GET /public/..;/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvLi47L2FkbWluIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        },
+        {
+          "id": "PTH-013",
+          "title": "Literal backslash in path rejected",
+          "path": "corpus/path/PTH-013-literal-backslash",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_target_char",
+          "request": "GET /admin\\\\users HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pblx1c2VycyBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "QRY-004",
+          "title": "Semicolon query separator rejected",
+          "path": "corpus/query/QRY-004-semicolon-separator",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_target_char",
+          "request": "GET /?a=1;b=2 HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/YT0xO2I9MiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "bad_percent",
+      "status": 400,
+      "n": 13,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "Every % is followed by exactly two hex digits.",
+      "why": "Decoders treat a stray % differently: kept, dropped, or decoded from the next characters (CVE-2021-42013's %%32%65).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx %(?:[^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)\" \\\n    \"id:5690130,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_percent',tag:'exunique',tag:'exunique/bad_percent',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx %(?:[^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)\" \\\n    \"id:5690130,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_percent',tag:'exunique',tag:'exunique/bad_percent',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["apache-2021"],
+      "cases": [
+        {
+          "id": "QRY-008",
+          "title": "Invalid percent-encoding in query value rejected",
+          "path": "corpus/query/QRY-008-bad-percent",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_percent",
+          "request": "GET /?q=%zz HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/cT0lenogSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "encoded_separator",
+      "status": 400,
+      "n": 14,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "The path holds no encoded / or \\ (%2F, %5C). In query values they stay encoded.",
+      "why": "A rule matches /admin%2fusers as one segment, while a server that decodes first serves /admin/users.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*%(?:2[Ff]|5[Cc])\" \\\n    \"id:5690140,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_separator',tag:'exunique',tag:'exunique/encoded_separator',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*%(?:2[Ff]|5[Cc])\" \\\n    \"id:5690140,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_separator',tag:'exunique',tag:'exunique/encoded_separator',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["fastify-2026"],
+      "cases": [
+        {
+          "id": "PTH-005",
+          "title": "Percent-encoded forward slash in path",
+          "path": "corpus/path/PTH-005-encoded-slash",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "encoded_separator",
+          "request": "GET /admin%2fusers HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbiUyZnVzZXJzIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        },
+        {
+          "id": "PTH-006",
+          "title": "Percent-encoded backslash in path",
+          "path": "corpus/path/PTH-006-encoded-backslash",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "encoded_separator",
+          "request": "GET /admin%5cusers HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbiU1Y3VzZXJzIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "encoded_dot",
+      "status": 400,
+      "n": 15,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "The path holds no encoded dot (%2E).",
+      "why": "A traversal check sees .%2e/ as harmless and a later decoder turns it into ../ (CVE-2021-41773).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*%2[Ee]\" \\\n    \"id:5690150,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_dot',tag:'exunique',tag:'exunique/encoded_dot',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*%2[Ee]\" \\\n    \"id:5690150,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_dot',tag:'exunique',tag:'exunique/encoded_dot',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["apache-2021"],
+      "cases": [
+        {
+          "id": "PTH-004",
+          "title": "Percent-encoded dot in path segment",
+          "path": "corpus/path/PTH-004-encoded-dot",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "encoded_dot",
+          "request": "GET /public/%2e%2e/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvJTJlJTJlL2FkbWluIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "encoded_control",
+      "status": 400,
+      "n": 16,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "No percent-encoded control octet (%00 to %1F, %7F) in path or query.",
+      "why": "%00 truncates paths in some servers and %0d%0a becomes a real line break upstream (CRLF injection, CRLF-powered desync).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx %(?:[01][0-9A-Fa-f]|7[Ff])\" \\\n    \"id:5690160,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_control',tag:'exunique',tag:'exunique/encoded_control',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx %(?:[01][0-9A-Fa-f]|7[Ff])\" \\\n    \"id:5690160,phase:1,deny,status:400,log,t:none,msg:'Exunique encoded_control',tag:'exunique',tag:'exunique/encoded_control',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["crlf-response-splitting", "crlf-desync-2026"],
+      "cases": [
+        {
+          "id": "PTH-011",
+          "title": "Percent-encoded NUL control byte in path",
+          "path": "corpus/path/PTH-011-encoded-nul",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "encoded_control",
+          "request": "GET /admin%00.html HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbiUwMC5odG1sIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "double_encoding",
+      "status": 400,
+      "n": 17,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "No double encoding: a decoded % followed by two decoded hex digits (%252e, %25%41B) is refused.",
+      "why": "A second decoder turns %252e into %2e and then into a dot that the first check never saw.",
+      "compat": "Allowed and preserved as %25.",
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx %25(?:[0-9A-Fa-f]|%3[0-9]|%4[1-6]|%6[1-6]){2}\" \\\n    \"id:5690170,phase:1,deny,status:400,log,t:none,msg:'Exunique double_encoding',tag:'exunique',tag:'exunique/double_encoding',ver:'exunique/0.1'\""],
+        "compat": []
+      },
+      "attacks": ["apache-2021"],
+      "cases": [
+        {
+          "id": "PTH-007",
+          "title": "Double percent-encoding rejected in strict mode",
+          "path": "corpus/path/PTH-007-double-encoding",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "double_encoding",
+          "request": "GET /public/%252e%252e/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvJTI1MmUlMjUyZS9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "PTH-007C",
+          "title": "Double percent-encoding preserved as %25 in compat mode",
+          "path": "corpus/path/PTH-007C-double-encoding",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET /public/%252e%252e/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvJTI1MmUlMjUyZS9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K",
+          "canonical_base64": "R0VUIC9wdWJsaWMvJTI1MmUlMjUyZS9hZG1pbiBIVFRQLzEuMQ0KaG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "PTH-019",
+          "title": "Double encoding whose hex digits are themselves escaped rejected in strict mode",
+          "path": "corpus/path/PTH-019-double-encoding-split",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "double_encoding",
+          "request": "GET /%25%41B HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8lMjUlNDFCIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        },
+        {
+          "id": "PTH-019C",
+          "title": "Double encoding with escaped hex digits preserved as %25 in compat mode",
+          "path": "corpus/path/PTH-019C-double-encoding-split",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET /%25%41B HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8lMjUlNDFCIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo=",
+          "canonical_base64": "R0VUIC8lMjVBQiBIVFRQLzEuMQ0KaG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "QRY-009",
+          "title": "Double encoding with escaped hex digits in a query value rejected in strict mode",
+          "path": "corpus/query/QRY-009-double-encoding-split",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "double_encoding",
+          "request": "GET /?a=%25%41%42 HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/YT0lMjUlNDElNDIgSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "bad_utf8",
+      "status": 400,
+      "n": 18,
+      "section": "SPEC.md §A4.3",
+      "layer": "target",
+      "rule": "Decoded path and query octets are valid UTF-8: no overlong forms (%C0%AE), surrogates or code points above U+10FFFF.",
+      "why": "Overlong encodings decode to / or . in lenient decoders (the IIS Unicode traversal, CVE-2000-0884).",
+      "compat": null,
+      "export": "partial",
+      "export_note": "Validates the whole decoded target at once; the engine's UTF-8 check is its own, not check()'s.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@validateUtf8Encoding\" \\\n    \"id:5690180,phase:1,deny,status:400,log,t:none,t:urlDecode,msg:'Exunique bad_utf8',tag:'exunique',tag:'exunique/bad_utf8',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@validateUtf8Encoding\" \\\n    \"id:5690180,phase:1,deny,status:400,log,t:none,t:urlDecode,msg:'Exunique bad_utf8',tag:'exunique',tag:'exunique/bad_utf8',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["iis-unicode-2000"],
+      "cases": [
+        {
+          "id": "PTH-010",
+          "title": "Overlong UTF-8 encoding of dot rejected",
+          "path": "corpus/path/PTH-010-overlong-utf8",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_utf8",
+          "request": "GET /%c0%ae%c0%ae/admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8lYzAlYWUlYzAlYWUvYWRtaW4gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "empty_segment",
+      "status": 400,
+      "n": 19,
+      "section": "SPEC.md §A4.4",
+      "layer": "target",
+      "rule": "No empty path segment: no // anywhere in the path, including at its start.",
+      "why": "//admin is read as a host by some URL parsers and as /admin by servers that merge slashes (CVE-2026-26205, CVE-2026-72533).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]+)*//\" \\\n    \"id:5690190,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_segment',tag:'exunique',tag:'exunique/empty_segment',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]+)*//\" \\\n    \"id:5690190,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_segment',tag:'exunique',tag:'exunique/empty_segment',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["opa-envoy-2026", "portainer-2026"],
+      "cases": [
+        {
+          "id": "PTH-001",
+          "title": "Empty path segment from double slash",
+          "path": "corpus/path/PTH-001-empty-segment",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "empty_segment",
+          "request": "GET /admin//users HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbi8vdXNlcnMgSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "dot_segment",
+      "status": 400,
+      "n": 20,
+      "section": "SPEC.md §A4.4",
+      "layer": "target",
+      "rule": "No segment is . or .. .",
+      "why": "Dot segments are resolved by some hops and not others, so /public/../admin passes a /public rule and reaches /admin.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*)*/\\.\\.?(?:[/?]|$)\" \\\n    \"id:5690200,phase:1,deny,status:400,log,t:none,msg:'Exunique dot_segment',tag:'exunique',tag:'exunique/dot_segment',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*)*/\\.\\.?(?:[/?]|$)\" \\\n    \"id:5690200,phase:1,deny,status:400,log,t:none,msg:'Exunique dot_segment',tag:'exunique',tag:'exunique/dot_segment',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["orange-tsai-2018"],
+      "cases": [
+        {
+          "id": "PTH-002",
+          "title": "Parent dot segment in path",
+          "path": "corpus/path/PTH-002-dot-dot-segment",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "dot_segment",
+          "request": "GET /public/../admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvLi4vYWRtaW4gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "PTH-003",
+          "title": "Single dot segment in path",
+          "path": "corpus/path/PTH-003-dot-segment",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "dot_segment",
+          "request": "GET /public/./admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9wdWJsaWMvLi9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "trailing_slash",
+      "status": 400,
+      "n": 21,
+      "section": "SPEC.md §A4.4",
+      "layer": "target",
+      "rule": "A path other than / does not end with /.",
+      "why": "Routers match /admin and /admin/ differently, so an access rule for one misses the other.",
+      "compat": "Preserved as sent.",
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]+)+/(?:\\?|$)\" \\\n    \"id:5690210,phase:1,deny,status:400,log,t:none,msg:'Exunique trailing_slash',tag:'exunique',tag:'exunique/trailing_slash',ver:'exunique/0.1'\""],
+        "compat": []
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "PTH-012",
+          "title": "Trailing slash on non-root path rejected in strict mode",
+          "path": "corpus/path/PTH-012-trailing-slash",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "trailing_slash",
+          "request": "GET /admin/ HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbi8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "PTH-012C",
+          "title": "Trailing slash preserved in compat mode",
+          "path": "corpus/path/PTH-012C-trailing-slash",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET /admin/ HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC9hZG1pbi8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg==",
+          "canonical_base64": "R0VUIC9hZG1pbi8gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "path_too_deep",
+      "status": 414,
+      "n": 22,
+      "section": "SPEC.md §A2",
+      "layer": "target",
+      "rule": "At most max_path_segments segments (default 64).",
+      "why": "Bounds work and memory; hops with different limits see different requests.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Uses the default limit.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*){65}\" \\\n    \"id:5690220,phase:1,deny,status:414,log,t:none,msg:'Exunique path_too_deep',tag:'exunique',tag:'exunique/path_too_deep',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*){65}\" \\\n    \"id:5690220,phase:1,deny,status:414,log,t:none,msg:'Exunique path_too_deep',tag:'exunique',tag:'exunique/path_too_deep',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "empty_query",
+      "status": 400,
+      "n": 23,
+      "section": "SPEC.md §A4.5",
+      "layer": "target",
+      "rule": "A ? is followed by a query: a lone ? is refused.",
+      "why": "Some caches and routers drop a lone ?, others keep it, so cache keys and routes differ.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?$\" \\\n    \"id:5690230,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_query',tag:'exunique',tag:'exunique/empty_query',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?$\" \\\n    \"id:5690230,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_query',tag:'exunique',tag:'exunique/empty_query',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "QRY-005",
+          "title": "Empty query string after question mark rejected",
+          "path": "corpus/query/QRY-005-empty-query",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "empty_query",
+          "request": "GET /? HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/IEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "empty_param",
+      "status": 400,
+      "n": 24,
+      "section": "SPEC.md §A4.5",
+      "layer": "target",
+      "rule": "No empty parameter: no &&, and no & at the start or end of the query.",
+      "why": "Parameter parsers skip, keep or merge empty parameters differently.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?(?:&|.*&&|.*&$)\" \\\n    \"id:5690240,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_param',tag:'exunique',tag:'exunique/empty_param',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?(?:&|.*&&|.*&$)\" \\\n    \"id:5690240,phase:1,deny,status:400,log,t:none,msg:'Exunique empty_param',tag:'exunique',tag:'exunique/empty_param',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["hpp-2009"],
+      "cases": [
+        {
+          "id": "QRY-003",
+          "title": "Empty query parameter from consecutive ampersands",
+          "path": "corpus/query/QRY-003-empty-param",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "empty_param",
+          "request": "GET /?a=1&&b=2 HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/YT0xJiZiPTIgSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "bad_param_name",
+      "status": 400,
+      "n": 25,
+      "section": "SPEC.md §A4.5",
+      "layer": "target",
+      "rule": "Parameter names are non-empty and unreserved characters only: no percent-encoding, no sub-delimiters.",
+      "why": "A check reads SAML%52equest as a different name from the SAMLRequest the application decodes (CVE-2026-117691).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?(?:[^&]*&)*(?:[A-Za-z0-9._~-]*[^A-Za-z0-9._~&=-]|=)\" \\\n    \"id:5690250,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_param_name',tag:'exunique',tag:'exunique/bad_param_name',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_URI_RAW \"@rx ^[^?]*\\?(?:[^&]*&)*(?:[A-Za-z0-9._~-]*[^A-Za-z0-9._~&=-]|=)\" \\\n    \"id:5690250,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_param_name',tag:'exunique',tag:'exunique/bad_param_name',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["hpp-2009", "keycloak-2026"],
+      "cases": [
+        {
+          "id": "QRY-001",
+          "title": "Percent-encoded character in query parameter name rejected",
+          "path": "corpus/query/QRY-001-encoded-param-name",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_param_name",
+          "request": "GET /?SAMLRequest=a&SAML%52equest=b HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/U0FNTFJlcXVlc3Q9YSZTQU1MJTUyZXF1ZXN0PWIgSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "duplicate_param",
+      "status": 400,
+      "n": 26,
+      "section": "SPEC.md §A4.5",
+      "layer": "target",
+      "rule": "Each parameter name appears once.",
+      "why": "HTTP parameter pollution: frameworks take the first, the last or all values of a repeated name, so a check and the application read different values.",
+      "compat": "Allowed and preserved in order.",
+      "export": "state",
+      "export_note": "Needs a comparison between parameters; a SecRule operator can't refer to another parameter's name.",
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["hpp-2009"],
+      "cases": [
+        {
+          "id": "QRY-002",
+          "title": "Duplicate query parameter name rejected in strict mode",
+          "path": "corpus/query/QRY-002-duplicate-param",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "duplicate_param",
+          "request": "GET /?role=user&role=admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/cm9sZT11c2VyJnJvbGU9YWRtaW4gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        },
+        {
+          "id": "QRY-002C",
+          "title": "Duplicate query parameter name preserved in order in compat mode",
+          "path": "corpus/query/QRY-002C-duplicate-param",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET /?role=user&role=admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8/cm9sZT11c2VyJnJvbGU9YWRtaW4gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQoNCg==",
+          "canonical_base64": "R0VUIC8/cm9sZT11c2VyJnJvbGU9YWRtaW4gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "too_many_params",
+      "status": 414,
+      "n": 27,
+      "section": "SPEC.md §A2",
+      "layer": "target",
+      "rule": "At most max_query_params parameters (default 128).",
+      "why": "Parameter limits differ between hops (some silently drop the rest), and bound work.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Uses the default limit.",
+      "secrules": {
+        "strict": ["SecRule &ARGS_GET \"@gt 128\" \\\n    \"id:5690270,phase:1,deny,status:414,log,t:none,msg:'Exunique too_many_params',tag:'exunique',tag:'exunique/too_many_params',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &ARGS_GET \"@gt 128\" \\\n    \"id:5690270,phase:1,deny,status:414,log,t:none,msg:'Exunique too_many_params',tag:'exunique',tag:'exunique/too_many_params',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "bad_field_line",
+      "status": 400,
+      "n": 28,
+      "section": "SPEC.md §A5.1",
+      "layer": "field line",
+      "rule": "Every field line is a non-empty token name, a colon, then the value.",
+      "why": "Lines without a colon or with an empty name are skipped by some parsers and joined or refused by others.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": [],
+      "cases": []
+    },
+    {
+      "code": "space_before_colon",
+      "status": 400,
+      "n": 29,
+      "section": "SPEC.md §A5.1",
+      "layer": "field line",
+      "rule": "No whitespace between a field name and its colon.",
+      "why": "Transfer-Encoding : chunked is honoured by some parsers and ignored by others, the classic TE.TE obfuscation.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["kettle-2019", "grav-2026"],
+      "cases": [
+        {
+          "id": "SMG-008",
+          "title": "Whitespace between Transfer-Encoding field name and colon",
+          "path": "corpus/smuggling/SMG-008-space-before-colon",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "space_before_colon",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding : chunked\\r\\n\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2RpbmcgOiBjaHVua2VkDQoNCjANCg0K"
+        }
+      ]
+    },
+    {
+      "code": "obs_fold",
+      "status": 400,
+      "n": 30,
+      "section": "SPEC.md §A5.1",
+      "layer": "field line",
+      "rule": "No line folding: a field line never starts with a space or tab.",
+      "why": "A folded value is unfolded by some parsers and dropped or refused by others, so Transfer-Encoding: chunked plus a folded line means different things.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["kettle-2019"],
+      "cases": [
+        {
+          "id": "SMG-009",
+          "title": "Transfer-Encoding header continued via obs-fold",
+          "path": "corpus/smuggling/SMG-009-te-obs-fold",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "obs_fold",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n identity\\r\\n\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCiBpZGVudGl0eQ0KDQowDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "bad_field_char",
+      "status": 400,
+      "n": 31,
+      "section": "SPEC.md §A5.1",
+      "layer": "field line",
+      "rule": "Field values hold only visible ASCII, spaces and tabs: no NUL, CR, LF, other controls or octets of 0x80 or more.",
+      "why": "A vertical tab before chunked (CVE-2019-18277) or a NUL is trimmed by one parser and kept by another.",
+      "compat": "Octets of 0x80 or more are allowed in values and preserved.",
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS|REQUEST_HEADERS_NAMES \"@rx [^\\x09\\x20-\\x7e]\" \\\n    \"id:5690310,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_field_char',tag:'exunique',tag:'exunique/bad_field_char',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS|REQUEST_HEADERS_NAMES \"@rx [\\x00-\\x08\\x0a-\\x1f\\x7f]\" \\\n    \"id:5690310,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_field_char',tag:'exunique',tag:'exunique/bad_field_char',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["crlf-response-splitting", "kettle-2019", "haproxy-2019", "h2-downgrade-2021", "waffled-2025"],
+      "cases": [
+        {
+          "id": "HDR-011",
+          "title": "Header value containing NUL octet rejected",
+          "path": "corpus/headers/HDR-011-header-nul",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_field_char",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nX-Test: a\\x00b\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpYLVRlc3Q6IGEAYg0KDQo="
+        },
+        {
+          "id": "HDR-012",
+          "title": "Header value containing obs-text rejected in strict mode",
+          "path": "corpus/headers/HDR-012-header-obs-text",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "bad_field_char",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nX-Note: caf\\xC3\\xA9\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpYLU5vdGU6IGNhZsOpDQoNCg=="
+        },
+        {
+          "id": "HDR-012C",
+          "title": "Header value containing obs-text preserved in compat mode",
+          "path": "corpus/headers/HDR-012C-header-obs-text",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nX-Note: caf\\xC3\\xA9\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpYLU5vdGU6IGNhZsOpDQoNCg==",
+          "canonical_base64": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQp4LW5vdGU6IGNhZsOpDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "field_line_too_long",
+      "status": 431,
+      "n": 32,
+      "section": "SPEC.md §A2",
+      "layer": "field line",
+      "rule": "Each field line, and its canonical form name: value, is at most max_field_line octets (default 8192).",
+      "why": "Hops with different line limits disagree on which fields exist.",
+      "compat": null,
+      "export": "partial",
+      "export_note": "Measures the value only, against the default limit less the shortest name.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS \"@gt 8189\" \\\n    \"id:5690320,phase:1,deny,status:431,log,t:none,t:length,msg:'Exunique field_line_too_long',tag:'exunique',tag:'exunique/field_line_too_long',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS \"@gt 8189\" \\\n    \"id:5690320,phase:1,deny,status:431,log,t:none,t:length,msg:'Exunique field_line_too_long',tag:'exunique',tag:'exunique/field_line_too_long',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "too_many_headers",
+      "status": 431,
+      "n": 33,
+      "section": "SPEC.md §A2",
+      "layer": "field line",
+      "rule": "At most max_header_count field lines (default 100).",
+      "why": "Some servers silently drop fields past their limit, so a check and the application see different fields.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Uses the default limit.",
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS \"@gt 100\" \\\n    \"id:5690330,phase:1,deny,status:431,log,t:none,msg:'Exunique too_many_headers',tag:'exunique',tag:'exunique/too_many_headers',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS \"@gt 100\" \\\n    \"id:5690330,phase:1,deny,status:431,log,t:none,msg:'Exunique too_many_headers',tag:'exunique',tag:'exunique/too_many_headers',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": [
+        {
+          "id": "HDR-013",
+          "title": "Header count exceeding max_header_count (101 headers)",
+          "path": "corpus/headers/HDR-013-too-many-headers",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "too_many_headers",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nX-H1: 1\\r\\nX-H2: 1\\r\\nX-H3: 1\\r\\nX-H4: 1\\r\\nX-H5: 1\\r\\nX-H6: 1\\r\\nX-H7: 1\\r\\nX-H8: 1\\r\\nX-H9: 1\\r\\nX-H10: 1\\r\\nX-H11: 1\\r\\nX-H12: 1\\r\\nX-H13: 1\\r\\nX-H14: 1\\r\\nX-H15: 1\\r\\nX-H16: 1\\r\\nX-H17: 1\\r\\nX-H18: 1\\r\\nX-H19: 1\\r\\nX-H20: 1\\r\\nX-H21: 1\\r\\nX-H22: 1\\r\\nX-H23: 1\\r\\nX-H24: 1\\r\\nX-H25: 1\\r\\nX-H26: 1\\r\\nX-H27: 1\\r\\nX-H28: 1\\r\\nX-H29: 1\\r\\nX-H30: 1\\r\\nX-H31: 1\\r\\nX-H32: 1\\r\\nX-H33: 1\\r\\nX-H34: 1\\r\\nX-H35: 1\\r\\nX-H36: 1\\r\\nX-H37: 1\\r\\nX-H38: 1\\r\\nX-H39: 1\\r\\nX-H40: 1\\r\\nX-H41: 1\\r\\nX-H42: 1\\r\\nX-H43: 1\\r\\nX-H44: 1\\r\\nX-H45: 1\\r\\nX-H46: 1\\r\\nX-H47: 1\\r\\nX-H48: 1\\r\\nX-H49: 1\\r\\nX-H50: 1\\r\\nX-H51: 1\\r\\nX-H52: 1\\r\\nX-H53: 1\\r\\nX-H54: 1\\r\\nX-H55: 1\\r\\nX-H56: 1\\r\\nX-H57: 1\\r\\nX-H58: 1\\r\\nX-H59: 1\\r\\nX-H60: 1\\r\\nX-H61: 1\\r\\nX-H62: 1\\r\\nX-H63: 1\\r\\nX-H64: 1\\r\\nX-H65: 1\\r\\nX-H66: 1\\r\\nX-H67: 1\\r\\nX-H68: 1\\r\\nX-H69: 1\\r\\nX-H70: 1\\r\\nX-H71: 1\\r\\nX-H72: 1\\r\\nX-H73: 1\\r\\nX-H74: 1\\r\\nX-H75: 1\\r\\nX-H76: 1\\r\\nX-H77: 1\\r\\nX-H78: 1\\r\\nX-H79: 1\\r\\nX-H80: 1\\r\\nX-H81: 1\\r\\nX-H82: 1\\r\\nX-H83: 1\\r\\nX-H84: 1\\r\\nX-H85: 1\\r\\nX-H86: 1\\r\\nX-H87: 1\\r\\nX-H88: 1\\r\\nX-H89: 1\\r\\nX-H90: 1\\r\\nX-H91: 1\\r\\nX-H92: 1\\r\\nX-H93: 1\\r\\nX-H94: 1\\r\\nX-H95: 1\\r\\nX-H96: 1\\r\\nX-H97: 1\\r\\nX-H98: 1\\r\\nX-H99: 1\\r\\nX-H100: 1\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpYLUgxOiAxDQpYLUgyOiAxDQpYLUgzOiAxDQpYLUg0OiAxDQpYLUg1OiAxDQpYLUg2OiAxDQpYLUg3OiAxDQpYLUg4OiAxDQpYLUg5OiAxDQpYLUgxMDogMQ0KWC1IMTE6IDENClgtSDEyOiAxDQpYLUgxMzogMQ0KWC1IMTQ6IDENClgtSDE1OiAxDQpYLUgxNjogMQ0KWC1IMTc6IDENClgtSDE4OiAxDQpYLUgxOTogMQ0KWC1IMjA6IDENClgtSDIxOiAxDQpYLUgyMjogMQ0KWC1IMjM6IDENClgtSDI0OiAxDQpYLUgyNTogMQ0KWC1IMjY6IDENClgtSDI3OiAxDQpYLUgyODogMQ0KWC1IMjk6IDENClgtSDMwOiAxDQpYLUgzMTogMQ0KWC1IMzI6IDENClgtSDMzOiAxDQpYLUgzNDogMQ0KWC1IMzU6IDENClgtSDM2OiAxDQpYLUgzNzogMQ0KWC1IMzg6IDENClgtSDM5OiAxDQpYLUg0MDogMQ0KWC1INDE6IDENClgtSDQyOiAxDQpYLUg0MzogMQ0KWC1INDQ6IDENClgtSDQ1OiAxDQpYLUg0NjogMQ0KWC1INDc6IDENClgtSDQ4OiAxDQpYLUg0OTogMQ0KWC1INTA6IDENClgtSDUxOiAxDQpYLUg1MjogMQ0KWC1INTM6IDENClgtSDU0OiAxDQpYLUg1NTogMQ0KWC1INTY6IDENClgtSDU3OiAxDQpYLUg1ODogMQ0KWC1INTk6IDENClgtSDYwOiAxDQpYLUg2MTogMQ0KWC1INjI6IDENClgtSDYzOiAxDQpYLUg2NDogMQ0KWC1INjU6IDENClgtSDY2OiAxDQpYLUg2NzogMQ0KWC1INjg6IDENClgtSDY5OiAxDQpYLUg3MDogMQ0KWC1INzE6IDENClgtSDcyOiAxDQpYLUg3MzogMQ0KWC1INzQ6IDENClgtSDc1OiAxDQpYLUg3NjogMQ0KWC1INzc6IDENClgtSDc4OiAxDQpYLUg3OTogMQ0KWC1IODA6IDENClgtSDgxOiAxDQpYLUg4MjogMQ0KWC1IODM6IDENClgtSDg0OiAxDQpYLUg4NTogMQ0KWC1IODY6IDENClgtSDg3OiAxDQpYLUg4ODogMQ0KWC1IODk6IDENClgtSDkwOiAxDQpYLUg5MTogMQ0KWC1IOTI6IDENClgtSDkzOiAxDQpYLUg5NDogMQ0KWC1IOTU6IDENClgtSDk2OiAxDQpYLUg5NzogMQ0KWC1IOTg6IDENClgtSDk5OiAxDQpYLUgxMDA6IDENCg0K"
+        }
+      ]
+    },
+    {
+      "code": "headers_too_large",
+      "status": 431,
+      "n": 34,
+      "section": "SPEC.md §A2",
+      "layer": "field line",
+      "rule": "All field lines together, and in canonical form, are at most max_header_bytes octets (default 16384).",
+      "why": "Header-size limits differ between hops; bounds memory.",
+      "compat": null,
+      "export": "server-limit",
+      "export_note": "No SecRule variable holds the size of the whole header section: set the server's own limit (nginx large_client_header_buffers, Caddy max_header_size).",
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "duplicate_field",
+      "status": 400,
+      "n": 35,
+      "section": "SPEC.md §A5.4",
+      "layer": "field line",
+      "rule": "These fields appear at most once: content-length, transfer-encoding, authorization, proxy-authorization, content-type, cookie, expect, connection, upgrade, origin, referer (and host, below).",
+      "why": "With two values, one hop takes the first and another the last, the root of CL.CL smuggling and of duplicate-credential confusion.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "The server's parser may already have merged or refused duplicates.",
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Content-Length|&REQUEST_HEADERS:Transfer-Encoding|&REQUEST_HEADERS:Authorization|&REQUEST_HEADERS:Proxy-Authorization|&REQUEST_HEADERS:Content-Type|&REQUEST_HEADERS:Cookie|&REQUEST_HEADERS:Expect|&REQUEST_HEADERS:Connection|&REQUEST_HEADERS:Upgrade|&REQUEST_HEADERS:Origin|&REQUEST_HEADERS:Referer \"@gt 1\" \\\n    \"id:5690350,phase:1,deny,status:400,log,t:none,msg:'Exunique duplicate_field',tag:'exunique',tag:'exunique/duplicate_field',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS:Content-Length|&REQUEST_HEADERS:Transfer-Encoding|&REQUEST_HEADERS:Authorization|&REQUEST_HEADERS:Proxy-Authorization|&REQUEST_HEADERS:Content-Type|&REQUEST_HEADERS:Cookie|&REQUEST_HEADERS:Expect|&REQUEST_HEADERS:Connection|&REQUEST_HEADERS:Upgrade|&REQUEST_HEADERS:Origin|&REQUEST_HEADERS:Referer \"@gt 1\" \\\n    \"id:5690350,phase:1,deny,status:400,log,t:none,msg:'Exunique duplicate_field',tag:'exunique',tag:'exunique/duplicate_field',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["watchfire-2005", "kettle-2019", "waffled-2025", "tinyproxy-2026", "grav-2026"],
+      "cases": [
+        {
+          "id": "HDR-015",
+          "title": "Duplicate Authorization singleton header rejected",
+          "path": "corpus/headers/HDR-015-duplicate-authorization",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "duplicate_field",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nAuthorization: Bearer aaa\\r\\nAuthorization: Bearer bbb\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpBdXRob3JpemF0aW9uOiBCZWFyZXIgYWFhDQpBdXRob3JpemF0aW9uOiBCZWFyZXIgYmJiDQoNCg=="
+        },
+        {
+          "id": "SMG-002",
+          "title": "Duplicate Content-Length header",
+          "path": "corpus/smuggling/SMG-002-duplicate-cl",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "duplicate_field",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\nContent-Length: 5\\r\\n\\r\\nhello",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDUNCkNvbnRlbnQtTGVuZ3RoOiA1DQoNCmhlbGxv"
+        }
+      ]
+    },
+    {
+      "code": "bad_content_length",
+      "status": 400,
+      "n": 36,
+      "section": "SPEC.md §A5.5",
+      "layer": "field line",
+      "rule": "content-length is 1 to 19 digits: no sign, no list, no inner whitespace, no leading zero unless it is 0.",
+      "why": "Content-Length: 5, 5 or +5 or 05 is accepted as 5 by some parsers and refused or read otherwise by others (CL.CL desync).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:Content-Length \"!@rx ^(?:0|[1-9][0-9]{0,18})$\" \\\n    \"id:5690360,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_content_length',tag:'exunique',tag:'exunique/bad_content_length',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Content-Length \"!@rx ^(?:0|[1-9][0-9]{0,18})$\" \\\n    \"id:5690360,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_content_length',tag:'exunique',tag:'exunique/bad_content_length',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["watchfire-2005", "h2-downgrade-2021"],
+      "cases": [
+        {
+          "id": "SMG-003",
+          "title": "Comma-separated Content-Length list",
+          "path": "corpus/smuggling/SMG-003-cl-list",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_content_length",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5, 5\\r\\n\\r\\nhello",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDUsIDUNCg0KaGVsbG8="
+        },
+        {
+          "id": "SMG-004",
+          "title": "Signed Content-Length with leading plus",
+          "path": "corpus/smuggling/SMG-004-cl-plus-sign",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_content_length",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: +5\\r\\n\\r\\nhello",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6ICs1DQoNCmhlbGxv"
+        },
+        {
+          "id": "SMG-005",
+          "title": "Content-Length with leading zero",
+          "path": "corpus/smuggling/SMG-005-cl-leading-zero",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_content_length",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 05\\r\\n\\r\\nhello",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDA1DQoNCmhlbGxv"
+        },
+        {
+          "id": "SMG-018",
+          "title": "Content-Length exceeding 19 digits",
+          "path": "corpus/smuggling/SMG-018-cl-overflow",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_content_length",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 99999999999999999999\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDk5OTk5OTk5OTk5OTk5OTk5OTk5DQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "unsupported_te",
+      "status": 501,
+      "n": 37,
+      "section": "SPEC.md §A5.5",
+      "layer": "field line",
+      "rule": "transfer-encoding is exactly chunked (any case): no other coding, no list.",
+      "why": "chunked, identity or xchunked makes one hop frame by chunks and another by length (TE.TE).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:Transfer-Encoding \"!@streq chunked\" \\\n    \"id:5690370,phase:1,deny,status:501,log,t:none,t:lowercase,msg:'Exunique unsupported_te',tag:'exunique',tag:'exunique/unsupported_te',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Transfer-Encoding \"!@streq chunked\" \\\n    \"id:5690370,phase:1,deny,status:501,log,t:none,t:lowercase,msg:'Exunique unsupported_te',tag:'exunique',tag:'exunique/unsupported_te',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["kettle-2019", "te0-2024"],
+      "cases": [
+        {
+          "id": "SMG-006",
+          "title": "Transfer-Encoding list with identity",
+          "path": "corpus/smuggling/SMG-006-te-list",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "unsupported_te",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked, identity\\r\\n\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQsIGlkZW50aXR5DQoNCjANCg0K"
+        },
+        {
+          "id": "SMG-007",
+          "title": "Unknown Transfer-Encoding value",
+          "path": "corpus/smuggling/SMG-007-te-unknown",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "unsupported_te",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: xchunked\\r\\n\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IHhjaHVua2VkDQoNCjANCg0K"
+        }
+      ]
+    },
+    {
+      "code": "cl_and_te",
+      "status": 400,
+      "n": 38,
+      "section": "SPEC.md §A5.5",
+      "layer": "field line",
+      "rule": "A request carries content-length or transfer-encoding, never both.",
+      "why": "The classic CL.TE and TE.CL desync: one hop frames by length, the other by chunks, and the leftover becomes a second request.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Some servers drop Content-Length when Transfer-Encoding is present before the WAF sees the request.",
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Content-Length \"@gt 0\" \\\n    \"id:5690380,phase:1,deny,status:400,log,t:none,msg:'Exunique cl_and_te',tag:'exunique',tag:'exunique/cl_and_te',ver:'exunique/0.1',chain\"\n    SecRule &REQUEST_HEADERS:Transfer-Encoding \"@gt 0\" \\\n        \"t:none\""],
+        "compat": ["SecRule &REQUEST_HEADERS:Content-Length \"@gt 0\" \\\n    \"id:5690380,phase:1,deny,status:400,log,t:none,msg:'Exunique cl_and_te',tag:'exunique',tag:'exunique/cl_and_te',ver:'exunique/0.1',chain\"\n    SecRule &REQUEST_HEADERS:Transfer-Encoding \"@gt 0\" \\\n        \"t:none\""]
+      },
+      "attacks": ["watchfire-2005", "kettle-2019", "h2-downgrade-2021", "waffled-2025", "tinyproxy-2026", "grav-2026"],
+      "cases": [
+        {
+          "id": "SMG-001",
+          "title": "Content-Length and Transfer-Encoding both present",
+          "path": "corpus/smuggling/SMG-001-cl-te",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "cl_and_te",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDUNClRyYW5zZmVyLUVuY29kaW5nOiBjaHVua2VkDQoNCjUNCmhlbGxvDQowDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "body_not_allowed",
+      "status": 400,
+      "n": 39,
+      "section": "SPEC.md §A5.5",
+      "layer": "field line",
+      "rule": "GET and HEAD carry no content-length or transfer-encoding field at all, whatever the value (Content-Length: 0 included).",
+      "why": "Many servers ignore a body on GET or HEAD and read it as the next request: the 0.CL desync (Kettle 2025).",
+      "compat": "Not checked; framing on GET or HEAD follows the framing rules.",
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_METHOD \"@rx ^(?:GET|HEAD)$\" \\\n    \"id:5690390,phase:1,deny,status:400,log,t:none,msg:'Exunique body_not_allowed',tag:'exunique',tag:'exunique/body_not_allowed',ver:'exunique/0.1',chain\"\n    SecRule &REQUEST_HEADERS:Content-Length|&REQUEST_HEADERS:Transfer-Encoding \"@gt 0\" \\\n        \"t:none\""],
+        "compat": []
+      },
+      "attacks": ["client-side-desync-2022", "te0-2024", "kettle-2025-0cl"],
+      "cases": [
+        {
+          "id": "SMG-022",
+          "title": "GET with Content-Length and a body rejected in strict mode",
+          "path": "corpus/smuggling/SMG-022-get-content-length-body",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "body_not_allowed",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\n\\r\\nhello",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpDb250ZW50LUxlbmd0aDogNQ0KDQpoZWxsbw=="
+        },
+        {
+          "id": "SMG-022C",
+          "title": "GET with Content-Length and a body accepted in compat mode",
+          "path": "corpus/smuggling/SMG-022C-get-content-length-body",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\n\\r\\nhello",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpDb250ZW50LUxlbmd0aDogNQ0KDQpoZWxsbw==",
+          "canonical_base64": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQpjb250ZW50LWxlbmd0aDogNQ0KDQpoZWxsbw=="
+        },
+        {
+          "id": "SMG-023",
+          "title": "GET with Content-Length: 0 rejected in strict mode",
+          "path": "corpus/smuggling/SMG-023-get-content-length-zero",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "body_not_allowed",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 0\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpDb250ZW50LUxlbmd0aDogMA0KDQo="
+        },
+        {
+          "id": "SMG-023C",
+          "title": "GET with Content-Length: 0 accepted in compat mode",
+          "path": "corpus/smuggling/SMG-023C-get-content-length-zero",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 0\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpDb250ZW50LUxlbmd0aDogMA0KDQo=",
+          "canonical_base64": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQpjb250ZW50LWxlbmd0aDogMA0KDQo="
+        },
+        {
+          "id": "SMG-024",
+          "title": "HEAD with Transfer-Encoding: chunked rejected in strict mode",
+          "path": "corpus/smuggling/SMG-024-head-chunked",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "body_not_allowed",
+          "request": "HEAD / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "SEVBRCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNQ0KaGVsbG8NCjANCg0K"
+        },
+        {
+          "id": "SMG-024C",
+          "title": "HEAD with Transfer-Encoding: chunked accepted in compat mode",
+          "path": "corpus/smuggling/SMG-024C-head-chunked",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "HEAD / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "SEVBRCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNQ0KaGVsbG8NCjANCg0K",
+          "canonical_base64": "SEVBRCAvIEhUVFAvMS4xDQpob3N0OiBleGFtcGxlLmNvbQ0KY29udGVudC1sZW5ndGg6IDUNCg0KaGVsbG8="
+        }
+      ]
+    },
+    {
+      "code": "bad_connection",
+      "status": 400,
+      "n": 40,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "connection is exactly close or keep-alive (any case): it names no other field.",
+      "why": "Connection: close, Authorization makes a proxy delete an end-to-end header such as credentials (hop-by-hop abuse).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:Connection \"!@rx ^(?:close|keep-alive)$\" \\\n    \"id:5690400,phase:1,deny,status:400,log,t:none,t:lowercase,msg:'Exunique bad_connection',tag:'exunique',tag:'exunique/bad_connection',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Connection \"!@rx ^(?:close|keep-alive)$\" \\\n    \"id:5690400,phase:1,deny,status:400,log,t:none,t:lowercase,msg:'Exunique bad_connection',tag:'exunique',tag:'exunique/bad_connection',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["hop-by-hop-2019", "websocket-h2c-smuggling"],
+      "cases": [
+        {
+          "id": "HDR-009",
+          "title": "Connection header nominating another header field rejected",
+          "path": "corpus/headers/HDR-009-connection-hop-by-hop",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_connection",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nConnection: close, Authorization\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpDb25uZWN0aW9uOiBjbG9zZSwgQXV0aG9yaXphdGlvbg0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "upgrade_unsupported",
+      "status": 400,
+      "n": 41,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "No upgrade field (v0.1 has no WebSocket support).",
+      "why": "A proxy that tunnels after Upgrade before the server agrees forwards the following bytes unchecked (CVE-2026-2833, h2c and WebSocket smuggling).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Upgrade \"@gt 0\" \\\n    \"id:5690410,phase:1,deny,status:400,log,t:none,msg:'Exunique upgrade_unsupported',tag:'exunique',tag:'exunique/upgrade_unsupported',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS:Upgrade \"@gt 0\" \\\n    \"id:5690410,phase:1,deny,status:400,log,t:none,msg:'Exunique upgrade_unsupported',tag:'exunique',tag:'exunique/upgrade_unsupported',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["websocket-h2c-smuggling", "pingora-2026"],
+      "cases": [
+        {
+          "id": "HDR-010",
+          "title": "Upgrade header rejected in v0.1",
+          "path": "corpus/headers/HDR-010-upgrade-websocket",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "upgrade_unsupported",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nUpgrade: websocket\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpVcGdyYWRlOiB3ZWJzb2NrZXQNCg0K"
+        }
+      ]
+    },
+    {
+      "code": "bad_expect",
+      "status": 417,
+      "n": 42,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "No expect field.",
+      "why": "A client waiting for 100 Continue and a front end that answers it, or forwards the head without its body, disagree on where the next request starts (Expect desyncs, Kettle 2025).",
+      "compat": "Only Expect: 100-continue (any case) is allowed.",
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Expect \"@gt 0\" \\\n    \"id:5690420,phase:1,deny,status:417,log,t:none,msg:'Exunique bad_expect',tag:'exunique',tag:'exunique/bad_expect',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Expect \"!@streq 100-continue\" \\\n    \"id:5690420,phase:1,deny,status:417,log,t:none,t:lowercase,msg:'Exunique bad_expect',tag:'exunique',tag:'exunique/bad_expect',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["kettle-2025-expect"],
+      "cases": [
+        {
+          "id": "HDR-014",
+          "title": "Expect header other than 100-continue rejected",
+          "path": "corpus/headers/HDR-014-bad-expect",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_expect",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nExpect: 200-ok\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KRXhwZWN0OiAyMDAtb2sNCg0K"
+        },
+        {
+          "id": "HDR-019",
+          "title": "Expect: 100-continue rejected in strict mode",
+          "path": "corpus/headers/HDR-019-expect-100-continue",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "bad_expect",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nExpect: 100-continue\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpFeHBlY3Q6IDEwMC1jb250aW51ZQ0KDQo="
+        },
+        {
+          "id": "HDR-019C",
+          "title": "Expect: 100-continue kept in compat mode",
+          "path": "corpus/headers/HDR-019C-expect-100-continue",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nExpect: 100-continue\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpFeHBlY3Q6IDEwMC1jb250aW51ZQ0KDQo=",
+          "canonical_base64": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGV4YW1wbGUuY29tDQpleHBlY3Q6IDEwMC1jb250aW51ZQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "bad_te",
+      "status": 400,
+      "n": 43,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "The te field, if present, is exactly trailers (any case). It is stripped from the canonical form.",
+      "why": "Other TE values ask for codings that hops handle differently.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:TE \"!@streq trailers\" \\\n    \"id:5690430,phase:1,deny,status:400,log,t:none,t:lowercase,msg:'Exunique bad_te',tag:'exunique',tag:'exunique/bad_te',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:TE \"!@streq trailers\" \\\n    \"id:5690430,phase:1,deny,status:400,log,t:none,t:lowercase,msg:'Exunique bad_te',tag:'exunique',tag:'exunique/bad_te',ver:'exunique/0.1'\""]
+      },
+      "attacks": [],
+      "cases": []
+    },
+    {
+      "code": "override_header",
+      "status": 400,
+      "n": 44,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "No X-Original-URL, X-Rewrite-URL, X-HTTP-Method-Override, X-HTTP-Method or X-Method-Override field.",
+      "why": "The framework routes by a header the proxy never checked, so /public with X-Original-URL: /admin serves /admin.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:X-Original-URL|&REQUEST_HEADERS:X-Rewrite-URL|&REQUEST_HEADERS:X-HTTP-Method-Override|&REQUEST_HEADERS:X-HTTP-Method|&REQUEST_HEADERS:X-Method-Override \"@gt 0\" \\\n    \"id:5690440,phase:1,deny,status:400,log,t:none,msg:'Exunique override_header',tag:'exunique',tag:'exunique/override_header',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS:X-Original-URL|&REQUEST_HEADERS:X-Rewrite-URL|&REQUEST_HEADERS:X-HTTP-Method-Override|&REQUEST_HEADERS:X-HTTP-Method|&REQUEST_HEADERS:X-Method-Override \"@gt 0\" \\\n    \"id:5690440,phase:1,deny,status:400,log,t:none,msg:'Exunique override_header',tag:'exunique',tag:'exunique/override_header',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["override-headers"],
+      "cases": [
+        {
+          "id": "HDR-007",
+          "title": "X-Original-URL override header rejected",
+          "path": "corpus/headers/HDR-007-override-original-url",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "override_header",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nX-Original-URL: /admin\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpYLU9yaWdpbmFsLVVSTDogL2FkbWluDQoNCg=="
+        },
+        {
+          "id": "HDR-008",
+          "title": "X-HTTP-Method-Override header rejected",
+          "path": "corpus/headers/HDR-008-override-method",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "override_header",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nX-HTTP-Method-Override: DELETE\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KWC1IVFRQLU1ldGhvZC1PdmVycmlkZTogREVMRVRFDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "forwarding_header",
+      "status": 400,
+      "n": 45,
+      "section": "SPEC.md §A5.7",
+      "layer": "field line",
+      "rule": "Client-sent forwarding fields (Forwarded, X-Forwarded-For/-Host/-Proto/-Port, X-Real-IP, X-Client-IP) are stripped by default, or refused with client_forwarding = reject.",
+      "why": "A client-sent X-Forwarded-For fakes the address that allowlists and rate limits trust.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": "Off unless tx.exunique_reject_forwarding=1. A WAF can't strip fields: strip them at the gateway (nginx proxy_set_header X-Forwarded-For $remote_addr).",
+      "secrules": {
+        "strict": ["SecRule TX:EXUNIQUE_REJECT_FORWARDING \"@eq 1\" \\\n    \"id:5690450,phase:1,deny,status:400,log,t:none,msg:'Exunique forwarding_header',tag:'exunique',tag:'exunique/forwarding_header',ver:'exunique/0.1',chain\"\n    SecRule &REQUEST_HEADERS:Forwarded|&REQUEST_HEADERS:X-Forwarded-For|&REQUEST_HEADERS:X-Forwarded-Host|&REQUEST_HEADERS:X-Forwarded-Proto|&REQUEST_HEADERS:X-Forwarded-Port|&REQUEST_HEADERS:X-Real-IP|&REQUEST_HEADERS:X-Client-IP \"@gt 0\" \\\n        \"t:none\""],
+        "compat": ["SecRule TX:EXUNIQUE_REJECT_FORWARDING \"@eq 1\" \\\n    \"id:5690450,phase:1,deny,status:400,log,t:none,msg:'Exunique forwarding_header',tag:'exunique',tag:'exunique/forwarding_header',ver:'exunique/0.1',chain\"\n    SecRule &REQUEST_HEADERS:Forwarded|&REQUEST_HEADERS:X-Forwarded-For|&REQUEST_HEADERS:X-Forwarded-Host|&REQUEST_HEADERS:X-Forwarded-Proto|&REQUEST_HEADERS:X-Forwarded-Port|&REQUEST_HEADERS:X-Real-IP|&REQUEST_HEADERS:X-Client-IP \"@gt 0\" \\\n        \"t:none\""]
+      },
+      "attacks": ["host-header-2013", "xff-spoofing"],
+      "cases": []
+    },
+    {
+      "code": "missing_host",
+      "status": 400,
+      "n": 46,
+      "section": "SPEC.md §A5.3",
+      "layer": "host",
+      "rule": "Exactly one host field: none is refused.",
+      "why": "Without Host, each hop falls back to a different default virtual host.",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Host \"@eq 0\" \\\n    \"id:5690460,phase:1,deny,status:400,log,t:none,msg:'Exunique missing_host',tag:'exunique',tag:'exunique/missing_host',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS:Host \"@eq 0\" \\\n    \"id:5690460,phase:1,deny,status:400,log,t:none,msg:'Exunique missing_host',tag:'exunique',tag:'exunique/missing_host',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["host-header-2013"],
+      "cases": [
+        {
+          "id": "HDR-001",
+          "title": "Missing Host header rejected",
+          "path": "corpus/headers/HDR-001-missing-host",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "missing_host",
+          "request": "GET / HTTP/1.1\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCg0K"
+        }
+      ]
+    },
+    {
+      "code": "duplicate_host",
+      "status": 400,
+      "n": 47,
+      "section": "SPEC.md §A5.3",
+      "layer": "host",
+      "rule": "Exactly one host field: two are refused.",
+      "why": "Routing takes one Host and the application the other (Host header attacks, Kettle 2013).",
+      "compat": null,
+      "export": "secrule",
+      "export_note": null,
+      "secrules": {
+        "strict": ["SecRule &REQUEST_HEADERS:Host \"@gt 1\" \\\n    \"id:5690470,phase:1,deny,status:400,log,t:none,msg:'Exunique duplicate_host',tag:'exunique',tag:'exunique/duplicate_host',ver:'exunique/0.1'\""],
+        "compat": ["SecRule &REQUEST_HEADERS:Host \"@gt 1\" \\\n    \"id:5690470,phase:1,deny,status:400,log,t:none,msg:'Exunique duplicate_host',tag:'exunique',tag:'exunique/duplicate_host',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["host-header-2013"],
+      "cases": [
+        {
+          "id": "HDR-002",
+          "title": "Duplicate Host headers rejected",
+          "path": "corpus/headers/HDR-002-duplicate-host",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "duplicate_host",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com\\r\\nHost: evil.example\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tDQpIb3N0OiBldmlsLmV4YW1wbGUNCg0K"
+        }
+      ]
+    },
+    {
+      "code": "bad_host",
+      "status": 400,
+      "n": 48,
+      "section": "SPEC.md §A5.3",
+      "layer": "host",
+      "rule": "Host is an LDH name (labels of 1 to 63, 253 in all, no trailing dot), strict dotted-quad IPv4, or canonical bracketed IPv6, with an optional port 1 to 65535. No userinfo. A name whose last label looks numeric must be strict IPv4.",
+      "why": "user@host, trailing dots, 010.0.0.1 or 0x7f.1 make routing, caches, password-reset links and SSRF filters each pick a different host.",
+      "compat": null,
+      "export": "partial",
+      "export_note": "IPv6 is checked for its characters only, not for RFC 5952 canonical form.",
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:Host \"!@rx ^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$\" \\\n    \"id:5690480,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1'\"", "SecRule REQUEST_HEADERS:Host \"@rx ^(?:[^:\\[]*\\.)?(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?::[0-9]+)?$\" \\\n    \"id:5690481,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1',chain\"\n    SecRule REQUEST_HEADERS:Host \"!@rx ^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?::[0-9]+)?$\" \\\n        \"t:none\"", "SecRule REQUEST_HEADERS:Host \"@rx ^[^:\\[]{254,}|:(?:6553[6-9]|655[4-9][0-9]|65[6-9][0-9]{2}|6[6-9][0-9]{3}|[7-9][0-9]{4})$\" \\\n    \"id:5690482,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Host \"!@rx ^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$\" \\\n    \"id:5690480,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1'\"", "SecRule REQUEST_HEADERS:Host \"@rx ^(?:[^:\\[]*\\.)?(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?::[0-9]+)?$\" \\\n    \"id:5690481,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1',chain\"\n    SecRule REQUEST_HEADERS:Host \"!@rx ^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?::[0-9]+)?$\" \\\n        \"t:none\"", "SecRule REQUEST_HEADERS:Host \"@rx ^[^:\\[]{254,}|:(?:6553[6-9]|655[4-9][0-9]|65[6-9][0-9]{2}|6[6-9][0-9]{3}|[7-9][0-9]{4})$\" \\\n    \"id:5690482,phase:1,deny,status:400,log,t:none,msg:'Exunique bad_host',tag:'exunique',tag:'exunique/bad_host',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["host-header-2013"],
+      "cases": [
+        {
+          "id": "HDR-003",
+          "title": "Host header containing userinfo rejected",
+          "path": "corpus/headers/HDR-003-host-userinfo",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_host",
+          "request": "GET / HTTP/1.1\\r\\nHost: user@example.com\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IHVzZXJAZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "HDR-004",
+          "title": "Host reg-name with trailing dot rejected",
+          "path": "corpus/headers/HDR-004-host-trailing-dot",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_host",
+          "request": "GET / HTTP/1.1\\r\\nHost: example.com.\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGV4YW1wbGUuY29tLg0KDQo="
+        },
+        {
+          "id": "HDR-005",
+          "title": "Host IPv4 address with leading zero octet rejected",
+          "path": "corpus/headers/HDR-005-host-ipv4-leading-zero",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_host",
+          "request": "GET / HTTP/1.1\\r\\nHost: 192.0.2.010\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IDE5Mi4wLjIuMDEwDQoNCg=="
+        },
+        {
+          "id": "HDR-006",
+          "title": "Host IPv6 literal with uppercase hex rejected",
+          "path": "corpus/headers/HDR-006-host-ipv6-uppercase",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_host",
+          "request": "GET / HTTP/1.1\\r\\nHost: [2001:DB8::1]\\r\\n\\r\\n",
+          "request_base64": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IFsyMDAxOkRCODo6MV0NCg0K"
+        }
+      ]
+    },
+    {
+      "code": "host_not_allowed",
+      "status": 421,
+      "n": 49,
+      "section": "SPEC.md §A5.3",
+      "layer": "host",
+      "rule": "If allowed_hosts is set, the canonical host is one of them (421).",
+      "why": "Requests for hosts you don't serve reach default virtual hosts and internal services (SSRF, cache poisoning).",
+      "compat": null,
+      "export": "config",
+      "export_note": "Depends on your allowed_hosts: add a rule such as REQUEST_HEADERS:Host \"!@rx ^(?:a\\.example|b\\.example)(?::[0-9]+)?$\".",
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["host-header-2013"],
+      "cases": []
+    },
+    {
+      "code": "body_too_large",
+      "status": 413,
+      "n": 50,
+      "section": "SPEC.md §A2",
+      "layer": "body",
+      "rule": "The decoded body is at most max_body octets (default 10485760), and shorter than 10^19.",
+      "why": "Body limits that differ between hops cut a request in different places; bounds memory.",
+      "compat": null,
+      "export": "partial",
+      "export_note": "Checks Content-Length only; a chunked body's size needs the raw bytes (or SecRequestBodyLimit).",
+      "secrules": {
+        "strict": ["SecRule REQUEST_HEADERS:Content-Length \"@gt 10485760\" \\\n    \"id:5690500,phase:1,deny,status:413,log,t:none,msg:'Exunique body_too_large',tag:'exunique',tag:'exunique/body_too_large',ver:'exunique/0.1'\""],
+        "compat": ["SecRule REQUEST_HEADERS:Content-Length \"@gt 10485760\" \\\n    \"id:5690500,phase:1,deny,status:413,log,t:none,msg:'Exunique body_too_large',tag:'exunique',tag:'exunique/body_too_large',ver:'exunique/0.1'\""]
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    },
+    {
+      "code": "incomplete_body",
+      "status": 400,
+      "n": 51,
+      "section": "SPEC.md §A5.5",
+      "layer": "body",
+      "rule": "Exactly content-length octets follow the head: fewer is refused (a request still arriving is refused at its end).",
+      "why": "A short body makes a front end wait while a back end takes the next request's bytes as body.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["kettle-2025-0cl"],
+      "cases": []
+    },
+    {
+      "code": "trailing_data",
+      "status": 400,
+      "n": 52,
+      "section": "SPEC.md §A5.5",
+      "layer": "body",
+      "rule": "Nothing follows the body: no extra octets, no second request.",
+      "why": "Bytes after the body are a smuggled request to any hop that reuses the connection.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["h2-downgrade-2021", "client-side-desync-2022"],
+      "cases": [
+        {
+          "id": "SMG-014",
+          "title": "Extra request smuggled after chunked body",
+          "path": "corpus/smuggling/SMG-014-trailing-request",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "trailing_data",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\n\\r\\nGET /admin HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNQ0KaGVsbG8NCjANCg0KR0VUIC9hZG1pbiBIVFRQLzEuMQ0KSG9zdDogZXhhbXBsZS5jb20NCg0K"
+        },
+        {
+          "id": "SMG-015",
+          "title": "Content-Length shorter than body octets",
+          "path": "corpus/smuggling/SMG-015-cl-shorter-than-body",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "trailing_data",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\n\\r\\nhelloextra",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KQ29udGVudC1MZW5ndGg6IDUNCg0KaGVsbG9leHRyYQ=="
+        }
+      ]
+    },
+    {
+      "code": "bad_chunk",
+      "status": 400,
+      "n": 53,
+      "section": "SPEC.md §A5.6",
+      "layer": "body",
+      "rule": "Chunk sizes are 1 to 16 hex digits without leading zeros, the last chunk is exactly 0, and chunk data ends with exactly CRLF.",
+      "why": "00005, 17-digit sizes or a bare LF after chunk data are read as different lengths by different parsers (funky chunks, 2025).",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["funky-chunks-2025"],
+      "cases": [
+        {
+          "id": "SMG-012",
+          "title": "Chunk data followed by bare LF instead of CRLF",
+          "path": "corpus/smuggling/SMG-012-chunk-bare-lf",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_chunk",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNQ0KaGVsbG8KMA0KDQo="
+        },
+        {
+          "id": "SMG-016",
+          "title": "Chunk size with leading zeros",
+          "path": "corpus/smuggling/SMG-016-chunk-leading-zeros",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_chunk",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n00005\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KMDAwMDUNCmhlbGxvDQowDQoNCg=="
+        },
+        {
+          "id": "SMG-017",
+          "title": "Chunk size exceeding 16 hex digits",
+          "path": "corpus/smuggling/SMG-017-chunk-size-17-hex",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "bad_chunk",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n10000000000000005\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KMTAwMDAwMDAwMDAwMDAwMDUNCmhlbGxvDQowDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "chunk_ext",
+      "status": 400,
+      "n": 54,
+      "section": "SPEC.md §A5.6",
+      "layer": "body",
+      "rule": "No chunk extensions (;name=value after a chunk size).",
+      "why": "Quoted extensions with line breaks end a chunk early in some parsers (CVE-2026-140392).",
+      "compat": "Extensions of the form ;token or ;token=token, with no whitespace, are allowed and discarded.",
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["funky-chunks-2025", "actix-2026"],
+      "cases": [
+        {
+          "id": "SMG-011",
+          "title": "Chunk extension rejected in strict mode",
+          "path": "corpus/smuggling/SMG-011-chunk-ext",
+          "modes": "strict",
+          "expect": "reject",
+          "reason": "chunk_ext",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5;ext=1\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNTtleHQ9MQ0KaGVsbG8NCjANCg0K"
+        },
+        {
+          "id": "SMG-011C",
+          "title": "Chunk extension discarded in compat mode",
+          "path": "corpus/smuggling/SMG-011C-chunk-ext",
+          "modes": "compat",
+          "expect": "accept",
+          "reason": null,
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5;ext=1\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNTtleHQ9MQ0KaGVsbG8NCjANCg0K",
+          "canonical_base64": "UE9TVCAvIEhUVFAvMS4xDQpob3N0OiBleGFtcGxlLmNvbQ0KY29udGVudC1sZW5ndGg6IDUNCg0KaGVsbG8="
+        },
+        {
+          "id": "SMG-021C",
+          "title": "Malformed chunk extension (bare ';') rejected even in compat mode",
+          "path": "corpus/smuggling/SMG-021C-empty-chunk-ext",
+          "modes": "compat",
+          "expect": "reject",
+          "reason": "chunk_ext",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5;\\r\\nhello\\r\\n0\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNTsNCmhlbGxvDQowDQoNCg=="
+        }
+      ]
+    },
+    {
+      "code": "trailers",
+      "status": 400,
+      "n": 55,
+      "section": "SPEC.md §A5.6",
+      "layer": "body",
+      "rule": "No trailer fields after the last chunk.",
+      "why": "Trailers are merged into the head by some hops and dropped by others, so a field one hop checked another never sees.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": [],
+      "cases": [
+        {
+          "id": "SMG-013",
+          "title": "Trailer field after last chunk",
+          "path": "corpus/smuggling/SMG-013-chunk-trailers",
+          "modes": "strict compat",
+          "expect": "reject",
+          "reason": "trailers",
+          "request": "POST / HTTP/1.1\\r\\nHost: example.com\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\nX-Trailer: 1\\r\\n\\r\\n",
+          "request_base64": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KVHJhbnNmZXItRW5jb2Rpbmc6IGNodW5rZWQNCg0KNQ0KaGVsbG8NCjANClgtVHJhaWxlcjogMQ0KDQo="
+        }
+      ]
+    },
+    {
+      "code": "too_many_chunks",
+      "status": 400,
+      "n": 56,
+      "section": "SPEC.md §A2",
+      "layer": "body",
+      "rule": "At most max_chunk_count chunks (default 4096).",
+      "why": "Bounds work per request.",
+      "compat": null,
+      "export": "framing",
+      "export_note": null,
+      "secrules": {
+        "strict": [],
+        "compat": []
+      },
+      "attacks": ["resource-limits"],
+      "cases": []
+    }
+  ],
+  "attacks": [
+    {
+      "slug": "watchfire-2005",
+      "name": "HTTP Request Smuggling (Watchfire)",
+      "date": "2005",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "The paper that named request smuggling: two Content-Length fields, or Content-Length with Transfer-Encoding, read differently by a proxy and a server.",
+      "refs": ["Linhart, Klein, Heled, Orrin, Watchfire 2005", "CWE-444", "RFC 9112 §11.2"],
+      "rules": ["cl_and_te", "duplicate_field", "bad_content_length"],
+      "cases": ["SMG-001", "SMG-002", "SMG-003"]
+    },
+    {
+      "slug": "crlf-response-splitting",
+      "name": "CRLF injection and response splitting",
+      "date": "2004",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "An encoded CR LF in a target or value becomes a real line break in a header the server writes. check() refuses encoded controls in the target and raw controls in fields; injection through a decoded body is the application's job.",
+      "refs": ["Amit Klein, \"Divide and Conquer\", 2004", "CWE-113"],
+      "rules": ["encoded_control", "bad_field_char", "bare_cr", "bare_lf"],
+      "cases": ["PTH-011", "HDR-011"]
+    },
+    {
+      "slug": "iis-unicode-2000",
+      "name": "IIS Unicode traversal",
+      "date": "2000",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Overlong UTF-8 (%c0%af) decoded to / after IIS's traversal check, so ../ reached outside the web root.",
+      "refs": ["CVE-2000-0884", "MS00-078"],
+      "rules": ["bad_utf8"],
+      "cases": ["PTH-010"]
+    },
+    {
+      "slug": "host-header-2013",
+      "name": "Practical HTTP Host header attacks",
+      "date": "2013",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "Duplicate or odd Host values, absolute-form targets and override headers poison password-reset links and caches and reach internal virtual hosts. Whether a valid but unexpected host is refused depends on allowed_hosts.",
+      "refs": ["James Kettle, 2013"],
+      "rules": ["duplicate_host", "bad_host", "missing_host", "host_not_allowed", "absolute_form", "forwarding_header"],
+      "cases": ["HDR-001", "HDR-002", "HDR-003", "HDR-004", "HDR-005", "PTH-015"]
+    },
+    {
+      "slug": "hpp-2009",
+      "name": "HTTP parameter pollution",
+      "date": "2009",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "A repeated parameter name is read as the first, last or joined value by different components.",
+      "refs": ["Carettoni and di Paola, OWASP AppSec EU 2009"],
+      "rules": ["duplicate_param", "empty_param", "bad_param_name", "bad_target_char"],
+      "cases": ["QRY-002", "QRY-003", "QRY-004"]
+    },
+    {
+      "slug": "orange-tsai-2018",
+      "name": "Breaking Parser Logic (path parameters)",
+      "date": "2018",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "/..;/ is a plain segment to a proxy and .. to a Java server that strips path parameters.",
+      "refs": ["Orange Tsai, Black Hat USA 2018"],
+      "rules": ["bad_target_char", "dot_segment"],
+      "cases": ["PTH-008", "PTH-009"]
+    },
+    {
+      "slug": "kettle-2019",
+      "name": "HTTP Desync Attacks: Request Smuggling Reborn (PayPal login page)",
+      "date": "2019-08-07",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "CL.TE and TE.CL desyncs with obfuscated Transfer-Encoding, used against PayPal's login page and others.",
+      "refs": ["James Kettle, PortSwigger 2019"],
+      "rules": ["cl_and_te", "unsupported_te", "space_before_colon", "obs_fold", "bad_field_char", "duplicate_field"],
+      "cases": ["SMG-001", "SMG-006", "SMG-007", "SMG-008", "SMG-009"]
+    },
+    {
+      "slug": "hop-by-hop-2019",
+      "name": "Abusing hop-by-hop headers",
+      "date": "2019",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "Connection: close, X-Forwarded-For makes a proxy remove a header that the back end relies on.",
+      "refs": ["Nathan Davison, 2019"],
+      "rules": ["bad_connection"],
+      "cases": ["HDR-009"]
+    },
+    {
+      "slug": "websocket-h2c-smuggling",
+      "name": "WebSocket and h2c upgrade smuggling",
+      "date": "2019",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "A proxy tunnels after an Upgrade request that the server refused, so later requests pass unchecked.",
+      "refs": ["Mikhail Egorov, 2019", "Jake Miller, Bishop Fox 2020"],
+      "rules": ["upgrade_unsupported", "bad_connection"],
+      "cases": ["HDR-010"]
+    },
+    {
+      "slug": "haproxy-2019",
+      "name": "HAProxy vertical tab before chunked",
+      "date": "2019-09-19",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Transfer-Encoding:\\x0bchunked: HAProxy in legacy mode and the server behind it disagreed on where a request ended.",
+      "refs": ["CVE-2019-18277"],
+      "rules": ["bad_field_char"],
+      "cases": []
+    },
+    {
+      "slug": "apache-2021",
+      "name": "Apache httpd 2.4.49 and 2.4.50 path traversal",
+      "date": "2021-10-05",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": ".%2e/ slipped past the path check and was decoded later; the 2.4.50 fix was bypassed with %%32%65. Exploited in the wild.",
+      "refs": ["CVE-2021-41773", "CVE-2021-42013"],
+      "rules": ["encoded_dot", "bad_percent", "double_encoding"],
+      "cases": ["PTH-004", "PTH-007"]
+    },
+    {
+      "slug": "h2-downgrade-2021",
+      "name": "HTTP/2 downgrade smuggling (H2.CL, H2.TE)",
+      "date": "2021",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "A front end turns HTTP/2 into HTTP/1.1 that carries conflicting framing or injected line breaks. check() reads HTTP/1.1 only: it covers this when the sanitizer hop sits behind the downgrading proxy and checks what it produced.",
+      "refs": ["James Kettle, \"HTTP/2: The Sequel is Always Worse\", 2021"],
+      "rules": ["cl_and_te", "bad_content_length", "bad_field_char", "trailing_data"],
+      "cases": []
+    },
+    {
+      "slug": "client-side-desync-2022",
+      "name": "Browser-powered and client-side desync (CL.0)",
+      "date": "2022",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "A server that ignores Content-Length on some endpoints reads the body as the next request. Refused for GET and HEAD; a POST to an endpoint that ignores its body is still read twice by that server, and the hop's one request per connection keeps the leftover off other users' connections.",
+      "refs": ["James Kettle, \"Browser-Powered Desync Attacks\", 2022"],
+      "rules": ["body_not_allowed", "trailing_data"],
+      "cases": ["SMG-022", "SMG-023"]
+    },
+    {
+      "slug": "te0-2024",
+      "name": "TE.0 request smuggling",
+      "date": "2024",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "A back end ignores Transfer-Encoding and frames a chunked request as if it had no body. The sanitizer hop and the library forward only the de-chunked canonical form with content-length, so the back end sees one framing; a WAF export can't change the bytes.",
+      "refs": ["Arnolfo, Gregorio and medusa, 2024"],
+      "rules": ["unsupported_te", "body_not_allowed"],
+      "cases": ["BAS-004", "SMG-024"]
+    },
+    {
+      "slug": "kettle-2025-expect",
+      "name": "Expect-based desyncs (HTTP/1.1 must die)",
+      "date": "2025-08-06",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "Vanilla and obfuscated Expect headers make front and back ends disagree on whether the body follows; it exposed infrastructure at Akamai, Cloudflare and Netlify.",
+      "refs": ["James Kettle, \"HTTP/1.1 must die: the desync endgame\", Black Hat USA 2025"],
+      "rules": ["bad_expect"],
+      "cases": ["HDR-014", "HDR-019"]
+    },
+    {
+      "slug": "kettle-2025-0cl",
+      "name": "0.CL desync (HTTP/1.1 must die)",
+      "date": "2025-08-06",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "A front end ignores the body of a GET or HEAD and the back end reads it, or the reverse.",
+      "refs": ["James Kettle, \"HTTP/1.1 must die: the desync endgame\", Black Hat USA 2025"],
+      "rules": ["body_not_allowed", "incomplete_body"],
+      "cases": ["SMG-022", "SMG-023", "SMG-024"]
+    },
+    {
+      "slug": "funky-chunks-2025",
+      "name": "Funky chunks: ambiguous chunk line terminators",
+      "date": "2025",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "Chunk lines ended by bare LF, or extensions holding line breaks, are read as different chunk boundaries (TERM.EXT, EXT.TERM).",
+      "refs": ["Jeppe Bonde Weikop, 2025", "RFC 9112 §7.1"],
+      "rules": ["bad_chunk", "chunk_ext", "bare_lf"],
+      "cases": ["SMG-011", "SMG-012", "SMG-016", "SMG-017"]
+    },
+    {
+      "slug": "waffled-2025",
+      "name": "WAFFLED: parsing discrepancies that bypass WAFs",
+      "date": "2025",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "Most WAFFLED bypasses live in body formats (multipart boundaries, JSON, charsets), which check() does not parse. It covers the head side: one Content-Type, no obs-text, strict framing.",
+      "refs": ["Akhavani et al., ACSAC 2025"],
+      "rules": ["duplicate_field", "bad_field_char", "cl_and_te"],
+      "cases": ["HDR-012"]
+    },
+    {
+      "slug": "opa-envoy-2026",
+      "name": "OPA policies for Envoy: a path starting with //",
+      "date": "2026-02-18",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "//admin made the opa-envoy-plugin judge a different path from the one the backend served.",
+      "refs": ["CVE-2026-26205"],
+      "rules": ["empty_segment"],
+      "cases": ["PTH-001"]
+    },
+    {
+      "slug": "portainer-2026",
+      "name": "Portainer double-slash access-control bypass",
+      "date": "2026",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "An empty path segment slipped past a path-prefix rule.",
+      "refs": ["CVE-2026-72533"],
+      "rules": ["empty_segment"],
+      "cases": ["PTH-001"]
+    },
+    {
+      "slug": "pingora-2026",
+      "name": "Cloudflare Pingora: bytes forwarded after Upgrade",
+      "date": "2026-03-05",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Pingora before 0.8.0 forwarded bytes after an Upgrade request before the server agreed, so they could become a smuggled request.",
+      "refs": ["CVE-2026-2833"],
+      "rules": ["upgrade_unsupported"],
+      "cases": ["HDR-010"]
+    },
+    {
+      "slug": "tinyproxy-2026",
+      "name": "tinyproxy request smuggling",
+      "date": "2026-06-17",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Smuggling through Content-Length and Transfer-Encoding desync, and through duplicate Content-Length headers.",
+      "refs": ["CVE-2026-54387", "CVE-2026-54388"],
+      "rules": ["cl_and_te", "duplicate_field"],
+      "cases": ["SMG-001", "SMG-002"]
+    },
+    {
+      "slug": "crlf-desync-2026",
+      "name": "CRLF-powered desync attacks",
+      "date": "2026-08-05",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "An encoded line break in the path, decoded by a proxy setting that rebuilds the upstream target, split one request into two.",
+      "refs": ["PortSwigger, \"CRLF-Powered Desync Attacks: Beheading HTTP Streams\", 2026"],
+      "rules": ["encoded_control"],
+      "cases": ["PTH-011"]
+    },
+    {
+      "slug": "envoy-istio-2026",
+      "name": "Envoy and Istio: path parameters",
+      "date": "2026-08-26",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Envoy matched the raw path while Tomcat-style backends strip ;parameters, so route rules and the backend chose different resources.",
+      "refs": ["CVE-2026-73511"],
+      "rules": ["bad_target_char"],
+      "cases": ["PTH-008", "PTH-009"]
+    },
+    {
+      "slug": "fastify-2026",
+      "name": "@fastify/reply-from: backslash dot-segments",
+      "date": "2026-11-02",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "The proxy checked for ../ but not ..\\, so backslash dot-segments reached unintended upstream paths.",
+      "refs": ["CVE-2026-117518"],
+      "rules": ["bad_target_char", "encoded_separator"],
+      "cases": ["PTH-013", "PTH-006"]
+    },
+    {
+      "slug": "keycloak-2026",
+      "name": "Keycloak percent-encoded parameter names",
+      "date": "2026",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "SAML%52equest was a different parameter to the check and the same one to the application.",
+      "refs": ["CVE-2026-117691"],
+      "rules": ["bad_param_name"],
+      "cases": ["QRY-001"]
+    },
+    {
+      "slug": "actix-2026",
+      "name": "actix-http: CRLF inside a quoted chunk extension",
+      "date": "2026-11-16",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "A line break inside a quoted chunk extension ended the body early, smuggling a request behind connection-reusing proxies.",
+      "refs": ["CVE-2026-140392"],
+      "rules": ["chunk_ext"],
+      "cases": ["SMG-011"]
+    },
+    {
+      "slug": "grav-2026",
+      "name": "venomous-maker Grav web server smuggling",
+      "date": "2026-12-18",
+      "kind": "incident",
+      "covered": "yes",
+      "summary": "Four request-smuggling weaknesses before 1.21.0: Content-Length plus Transfer-Encoding, duplicate Content-Length, a space before the colon, and bare line feeds.",
+      "refs": ["VulnCheck advisories, 2026"],
+      "rules": ["cl_and_te", "duplicate_field", "space_before_colon", "bare_lf"],
+      "cases": ["SMG-001", "SMG-002", "SMG-008", "SMG-010"]
+    },
+    {
+      "slug": "override-headers",
+      "name": "URL and method override headers",
+      "date": "2014",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "X-Original-URL, X-Rewrite-URL and X-HTTP-Method-Override make a framework route by a header that the proxy never checked.",
+      "refs": ["CWE-436"],
+      "rules": ["override_header"],
+      "cases": ["HDR-007", "HDR-008"]
+    },
+    {
+      "slug": "xff-spoofing",
+      "name": "Spoofed forwarding headers",
+      "date": "2008",
+      "kind": "class",
+      "covered": "yes",
+      "summary": "A client-sent X-Forwarded-For or Forwarded fakes the client address used by allowlists and rate limits; stripped by default.",
+      "refs": ["CWE-290", "RFC 7239"],
+      "rules": ["forwarding_header"],
+      "cases": ["BAS-008"]
+    },
+    {
+      "slug": "resource-limits",
+      "name": "Oversized heads and bodies",
+      "date": "1999",
+      "kind": "class",
+      "covered": "partial",
+      "summary": "Huge request lines, header sections, parameter or chunk counts exhaust memory or hit different limits per hop. Every limit is checked; volumetric floods and slow clients (Slowloris) are the gateway's job.",
+      "refs": ["CWE-400", "SPEC.md §A2"],
+      "rules": ["request_line_too_long", "field_line_too_long", "headers_too_large", "too_many_headers", "body_too_large", "path_too_deep", "too_many_params", "too_many_chunks"],
+      "cases": ["HDR-013"]
+    },
+    {
+      "slug": "mut-eol",
+      "name": "mutation eol: CRLF replaced by LF, CR, CRCRLF or LF CR",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bare_lf", "bare_cr"],
+      "cases": ["SMG-010"]
+    },
+    {
+      "slug": "mut-name-case",
+      "name": "mutation name-case: field-name case flipped",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": "Not an ambiguity: names are case-insensitive and the canonical form lowercases them (BAS-007).",
+      "refs": [],
+      "rules": [],
+      "cases": ["BAS-007"]
+    },
+    {
+      "slug": "mut-colon-ws",
+      "name": "mutation colon-ws: SP or HTAB before a colon",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["space_before_colon"],
+      "cases": ["SMG-008"]
+    },
+    {
+      "slug": "mut-dup-field",
+      "name": "mutation dup-field: content-length, transfer-encoding or host repeated",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["duplicate_field", "duplicate_host", "cl_and_te"],
+      "cases": ["SMG-002", "HDR-002", "HDR-015"]
+    },
+    {
+      "slug": "mut-obs-fold",
+      "name": "mutation obs-fold: a value continued on a folded line",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["obs_fold"],
+      "cases": ["SMG-009"]
+    },
+    {
+      "slug": "mut-te",
+      "name": "mutation te: Transfer-Encoding value changed or added",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["unsupported_te", "cl_and_te", "body_not_allowed"],
+      "cases": ["SMG-006", "SMG-007"]
+    },
+    {
+      "slug": "mut-cl",
+      "name": "mutation cl: Content-Length value changed or added",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bad_content_length", "cl_and_te", "incomplete_body", "trailing_data", "body_not_allowed"],
+      "cases": ["SMG-003", "SMG-004", "SMG-005", "SMG-015", "SMG-018"]
+    },
+    {
+      "slug": "mut-chunk",
+      "name": "mutation chunk: chunk-size line changed or trailers added",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bad_chunk", "chunk_ext", "trailers", "too_many_chunks"],
+      "cases": ["SMG-011", "SMG-012", "SMG-013", "SMG-016", "SMG-017"]
+    },
+    {
+      "slug": "mut-line",
+      "name": "mutation line: request line changed",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bad_request_line", "method_not_allowed", "bad_version", "leading_whitespace"],
+      "cases": ["SMG-019", "SMG-020", "HDR-016", "HDR-018"]
+    },
+    {
+      "slug": "mut-path",
+      "name": "mutation path: traversal and ambiguous tokens in the path",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["dot_segment", "encoded_dot", "encoded_separator", "double_encoding", "empty_segment", "bad_target_char", "trailing_slash", "bad_utf8"],
+      "cases": ["PTH-002", "PTH-004", "PTH-005", "PTH-007", "PTH-001", "PTH-008", "PTH-012", "PTH-010"]
+    },
+    {
+      "slug": "mut-query",
+      "name": "mutation query: duplicate parameter, &&, %26 in a value, a second ?",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["duplicate_param", "empty_param", "empty_query", "bad_param_name"],
+      "cases": ["QRY-002", "QRY-003", "QRY-005"]
+    },
+    {
+      "slug": "mut-host",
+      "name": "mutation host: case, trailing dot, ports, userinfo, two hosts, IPv6",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bad_host", "duplicate_host"],
+      "cases": ["HDR-003", "HDR-004", "HDR-006", "BAS-007"]
+    },
+    {
+      "slug": "mut-byte",
+      "name": "mutation byte: NUL, tab, VT, FF, CR, DEL, 0x80 or 0xFF inserted into the head",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["bad_field_char", "bad_target_char", "bad_request_line", "bare_cr", "bad_field_line"],
+      "cases": ["HDR-011", "HDR-012"]
+    },
+    {
+      "slug": "mut-cut",
+      "name": "mutation cut: one head byte dropped, or the body one byte short or long",
+      "date": null,
+      "kind": "mutation",
+      "covered": "yes",
+      "summary": null,
+      "refs": [],
+      "rules": ["incomplete_head", "incomplete_body", "trailing_data", "bad_field_line"],
+      "cases": ["SMG-015"]
+    },
+    {
+      "slug": "gap-app-logic",
+      "name": "Injection and application bugs (SQL injection, XSS, deserialization, SSRF in app logic)",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "These attack what the application does with an unambiguous request. check() guarantees one reading, not a safe one: keep your WAF's content rules for these.",
+      "refs": [],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-body-formats",
+      "name": "Body formats (multipart, JSON, XML, charsets)",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "check() frames the body but does not parse it (SPEC.md §A9).",
+      "refs": [],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-h2-h3",
+      "name": "HTTP/2 and HTTP/3 framing attacks (Rapid Reset, CONTINUATION floods, HPACK bombs)",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "Out of scope for v0.1; check() reads HTTP/1.1 only.",
+      "refs": ["CVE-2023-44487"],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-responses",
+      "name": "Response-side attacks (response queue poisoning, response splitting by the server)",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "check() reads requests only. The hop's one request per connection and connection: close on responses limit queue poisoning, but responses aren't checked.",
+      "refs": [],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-tls-volume",
+      "name": "TLS, volumetric floods and slow clients",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "Transport and capacity problems belong to the gateway in front.",
+      "refs": [],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-path-case",
+      "name": "Case-insensitive back ends (IIS, Windows file systems)",
+      "date": null,
+      "kind": "gap",
+      "covered": "no",
+      "summary": "Paths keep their case, so /ADMIN passes a rule for /admin and reaches it on a case-insensitive back end. An optional path_case = fold is an open question for v0.2; a policy layer must match case-insensitively itself.",
+      "refs": [],
+      "rules": [],
+      "cases": []
+    },
+    {
+      "slug": "gap-jwt",
+      "name": "JWT algorithm tricks",
+      "date": "2015",
+      "kind": "gap",
+      "covered": "partial",
+      "summary": "Not check()'s job: the optional mediation module (§B5) accepts only HS256 tokens with strict JSON and base64url, proved (T8–T9). Its reason codes are bad_token, expired and forbidden.",
+      "refs": ["CVE-2015-9235"],
+      "rules": [],
+      "cases": []
+    }
+  ]
+}

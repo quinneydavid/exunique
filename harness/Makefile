@@ -21,7 +21,7 @@ EXTRA_ARGS := $(if $(ONLY),--only $(ONLY)) $(if $(PROFILE),--profile $(PROFILE))
 ECHO_CTRL_PORT := 18100
 TARGET_PORTS := 18101 18102 18103 18104 18105 18106
 
-.PHONY: build up run down
+.PHONY: build up run down waf
 
 build:
 	cd "$(REPO_ROOT)" && bazel build \
@@ -77,5 +77,27 @@ run: build
 			$(EXTRA_ARGS); \
 	done
 
+# WAF export test: the corpus through ModSecurity v3 and Coraza loaded with rules/modsecurity/exunique-<mode>.conf,
+# judged by waf/check.sh against rules/rules.json and waf/known.tsv.
+WAF_PORTS := 18107 18108 18109 18110
+WAF_MUTATIONS ?= 0
+
+waf: build
+	docker compose --profile waf up -d --build echo modsecurity-strict modsecurity-compat coraza-strict coraza-compat
+	@set -euo pipefail; \
+	for port in $(WAF_PORTS); do \
+		for _ in $$(seq 1 60); do \
+			if exec 3<>"/dev/tcp/127.0.0.1/$$port" 2>/dev/null; then exec 3<&- 3>&-; break; fi; sleep 0.5; \
+		done; \
+	done; \
+	status=0; \
+	for mode in $(RUN_MODES); do \
+		./build/safereq_harness --targets "waf/targets-$$mode.toml" --echo-control "127.0.0.1:$(ECHO_CTRL_PORT)" \
+			--corpus "$(CORPUS)" --mode "$$mode" --mutations "$(WAF_MUTATIONS)" --seed "$(SEED)" \
+			--out "$(OUT_BASE)/waf/$$mode" >/dev/null; \
+		waf/check.sh "$$mode" "$(OUT_BASE)/waf/$$mode" "$(REPO_ROOT)/rules/rules.json" waf/known.tsv || status=1; \
+	done; \
+	exit $$status
+
 down:
-	docker compose down --remove-orphans
+	docker compose --profile waf down --remove-orphans

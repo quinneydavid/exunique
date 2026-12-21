@@ -1,0 +1,6 @@
+# The rules catalogue source and its generated outputs (tools/rules, `make rules`).
+filegroup(
+    name = "rules",
+    srcs = ["catalogue.toml", "rules.json"] + glob(["modsecurity/*.conf"]),
+    visibility = ["//visibility:public"],
+)

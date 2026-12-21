@@ -1,0 +1,26 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# Generates RULES.md, rules/rules.json and rules/modsecurity/*.conf from rules/catalogue.toml (`make rules`).
+rattle_binary(
+    name = "rulegen",
+    deps = [
+        "//core:safereq_core",
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+)
+
+# Fails when a generated file differs from what the catalogue, core and the corpus give.
+sh_test(
+    name = "rules_test",
+    size = "small",
+    srcs = ["rules_test.sh"],
+    args = ["$(rootpath :rulegen)"],
+    data = [
+        ":rulegen",
+        "//:RULES.md",
+        "//corpus",
+        "//rules",
+    ],
+)

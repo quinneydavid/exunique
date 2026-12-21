@@ -1,0 +1,1015 @@
+# Exunique rules catalogue: the hand-written source of RULES.md, rules/rules.json and rules/modsecurity/*.conf.
+# Regenerate with `make rules`; `bazel test //tools/rules:rules_test` fails when the outputs are stale.
+#
+# [rule.<reason code>]: one table per §A10 reason code; the generator refuses a code that core lacks, or a core
+# code with no table. HTTP status and corpus cases come from core and corpus/, not from here.
+#   n        stable number: the order of RULES.md and the SecRule ids (id_base + 10 n + k)
+#   section  SPEC.md section    layer: where check() meets it (§A10 precedence)
+#   rule     the rule, in plain words    why: what reading two ways it prevents
+#   compat   how compat mode differs (absent: both modes alike)
+#   export   secrule (the export says the same) | partial (an approximation: export_note says where it differs)
+#            | framing (needs the raw bytes: use the sanitizer hop) | state | config | server-limit
+#   sec, sec_strict, sec_compat: SecRules for both files, strict only, compat only. Each entry is one rule;
+#            its links (a chain) are separated by " && ". A link is `VARIABLES "OPERATOR"`, optionally followed by
+#            " ~~ " and transformations (default t:none). The generator adds id, phase, action, status and tags.
+#
+# [attack.<slug>]: an attack, incident, research class or harness mutation shape, and the rules that refuse it.
+#   kind     incident | class | mutation | gap        covered: yes | partial | no
+#   rules    reason codes        cases: corpus ids        refs: CVEs, papers, RFCs
+
+[meta]
+version = "0.1"
+id_base = 5690000
+
+# ---- Head lines and limits ------------------------------------------------------------------------------------
+
+[rule.leading_whitespace]
+n = 1
+section = "A3"
+layer = "head"
+rule = "The request starts with the request line itself: no empty lines or whitespace before it."
+why = "RFC 9112 lets a server skip leading empty lines. A reader that doesn't skip them frames the bytes as a different request."
+export = "framing"
+
+[rule.bare_lf]
+n = 2
+section = "A3"
+layer = "head"
+rule = "Every line of the head ends with CRLF. A bare LF is refused."
+why = "RFC 9112 lets a recipient accept a bare LF as a line end, so one parser sees a line break where another sees a character."
+export = "framing"
+
+[rule.bare_cr]
+n = 3
+section = "A3"
+layer = "head"
+rule = "A CR anywhere in the head is part of a CRLF. A bare CR is refused."
+why = "RFC 9112 lets a recipient read a bare CR as a space or a line end, so parsers disagree on where a line or field ends."
+export = "framing"
+
+[rule.incomplete_head]
+n = 4
+section = "A5.1"
+layer = "head"
+rule = "The head ends with an empty line (CRLF CRLF). Input without one is refused (a request still arriving is refused at its end)."
+why = "A head that never ends leaves each parser to guess where the next request starts."
+export = "framing"
+
+[rule.request_line_too_long]
+n = 5
+section = "A2"
+layer = "head"
+rule = "The request line is at most max_request_line octets (default 8192)."
+why = "A limit that one hop enforces and another doesn't makes them see different requests; it also bounds memory (T7)."
+export = "secrule"
+export_note = "Uses the default limit; change the number for your profile."
+sec = ['REQUEST_LINE "@gt 8192" ~~ t:length']
+
+# ---- Request line ------------------------------------------------------------------------------------------------
+
+[rule.bad_request_line]
+n = 6
+section = "A3"
+layer = "request line"
+rule = "The request line is method SP target SP version CRLF, separated by exactly one space each: no tabs, no double spaces."
+why = "Servers split the request line on different whitespace, so the method, target or version one hop sees differs from the next."
+export = "partial"
+export_note = "Most servers rebuild REQUEST_LINE after their own parse, so double spaces or tabs may already be gone when the rule runs."
+sec = ['REQUEST_LINE "!@rx ^[^ \t]+ [^ \t]+ [^ \t]+$"']
+
+[rule.method_not_allowed]
+n = 7
+section = "A3"
+layer = "request line"
+rule = "The method is one of allowed_methods (default GET HEAD POST PUT DELETE PATCH OPTIONS), matched exactly and case-sensitively. CONNECT and TRACE are never allowed."
+why = "Lowercase or unknown methods are mapped differently by proxies and frameworks; TRACE echoes headers back (cross-site tracing)."
+export = "secrule"
+export_note = "Uses the default method list."
+sec = ['REQUEST_METHOD "!@rx ^(?:GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS)$"']
+
+[rule.bad_version]
+n = 8
+section = "A3"
+layer = "request line"
+rule = "The version is exactly HTTP/1.1 (case-sensitive). HTTP/1.0 and HTTP/0.9 are refused."
+why = "HTTP/1.0 keep-alive and HTTP/0.9 bodies are framed differently by different servers."
+export = "secrule"
+sec = ['REQUEST_PROTOCOL "!@streq HTTP/1.1"']
+
+# ---- Request target ------------------------------------------------------------------------------------------------
+
+[rule.absolute_form]
+n = 9
+section = "A4.1"
+layer = "target"
+rule = "The target is origin-form (/path?query). absolute-form (http://host/path) is refused."
+why = "A proxy routes by the URL's authority while the back end routes by the Host field, so the two pick different hosts."
+compat = "Accepted when the scheme is http or https, the path is non-empty and the authority equals the Host field after canonicalization; converted to origin-form."
+export = "partial"
+export_note = "Engines see what their server passes on: nginx gives ModSecurity only an absolute-form target's path, and Go (Coraza on Caddy) replaces the Host field with its authority, so neither can compare the two. Compat compares the authority with the Host field case-sensitively, so a Host in another case is refused (stricter than check)."
+sec_strict = ['REQUEST_LINE "@rx ^[^ ]+ [A-Za-z][A-Za-z0-9+.-]*:"']
+sec_compat = [
+  'REQUEST_LINE "@rx ^[^ ]+ [A-Za-z][A-Za-z0-9+.-]*:" && REQUEST_LINE "!@rx ^[^ ]+ https?://[^/?# ]+/" ~~ t:lowercase',
+  'REQUEST_LINE "@rx ^[^ ]+ https?://([^/?# ]+)/" ~~ t:lowercase,capture && TX:1 "!@streq %{REQUEST_HEADERS.host}"',
+]
+
+[rule.unsupported_target_form]
+n = 10
+section = "A4.1"
+layer = "target"
+rule = "authority-form (host:port) and asterisk-form (*) targets are refused."
+why = "CONNECT-style and OPTIONS * targets are handled by different code paths in each hop."
+export = "secrule"
+sec = ['REQUEST_LINE "!@rx ^[^ ]+ (?:/|[A-Za-z][A-Za-z0-9+.-]*://)"']
+
+[rule.fragment]
+n = 11
+section = "A4.1"
+layer = "target"
+rule = "The target contains no # (a fragment)."
+why = "Some servers cut the target at #, others keep it, so a rule and a router see different paths."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@contains #"']
+
+[rule.bad_target_char]
+n = 12
+section = "A4.2"
+layer = "target"
+rule = "Every octet of the target is unreserved, a sub-delimiter other than ;, or one of : @ / ? %. No space, control, backslash, ;, [ ] { } | ^ ` \" < > or octet of 0x80 or more."
+why = "Path parameters (/..;/admin, Orange Tsai 2018), backslashes read as slashes and raw non-ASCII are each read differently by proxies and servers."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx [^A-Za-z0-9._~!$&\x27()*+,=:@/?%-]"']
+
+[rule.bad_percent]
+n = 13
+section = "A4.3"
+layer = "target"
+rule = "Every % is followed by exactly two hex digits."
+why = "Decoders treat a stray % differently: kept, dropped, or decoded from the next characters (CVE-2021-42013's %%32%65)."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx %(?:[^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)"']
+
+[rule.encoded_separator]
+n = 14
+section = "A4.3"
+layer = "target"
+rule = "The path holds no encoded / or \\ (%2F, %5C). In query values they stay encoded."
+why = "A rule matches /admin%2fusers as one segment, while a server that decodes first serves /admin/users."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^[^?]*%(?:2[Ff]|5[Cc])"']
+
+[rule.encoded_dot]
+n = 15
+section = "A4.3"
+layer = "target"
+rule = "The path holds no encoded dot (%2E)."
+why = "A traversal check sees .%2e/ as harmless and a later decoder turns it into ../ (CVE-2021-41773)."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^[^?]*%2[Ee]"']
+
+[rule.encoded_control]
+n = 16
+section = "A4.3"
+layer = "target"
+rule = "No percent-encoded control octet (%00 to %1F, %7F) in path or query."
+why = "%00 truncates paths in some servers and %0d%0a becomes a real line break upstream (CRLF injection, CRLF-powered desync)."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx %(?:[01][0-9A-Fa-f]|7[Ff])"']
+
+[rule.double_encoding]
+n = 17
+section = "A4.3"
+layer = "target"
+rule = "No double encoding: a decoded % followed by two decoded hex digits (%252e, %25%41B) is refused."
+why = "A second decoder turns %252e into %2e and then into a dot that the first check never saw."
+compat = "Allowed and preserved as %25."
+export = "secrule"
+sec_strict = ['REQUEST_URI_RAW "@rx %25(?:[0-9A-Fa-f]|%3[0-9]|%4[1-6]|%6[1-6]){2}"']
+
+[rule.bad_utf8]
+n = 18
+section = "A4.3"
+layer = "target"
+rule = "Decoded path and query octets are valid UTF-8: no overlong forms (%C0%AE), surrogates or code points above U+10FFFF."
+why = "Overlong encodings decode to / or . in lenient decoders (the IIS Unicode traversal, CVE-2000-0884)."
+export = "partial"
+export_note = "Validates the whole decoded target at once; the engine's UTF-8 check is its own, not check()'s."
+sec = ['REQUEST_URI_RAW "@validateUtf8Encoding" ~~ t:urlDecode']
+
+[rule.empty_segment]
+n = 19
+section = "A4.4"
+layer = "target"
+rule = "No empty path segment: no // anywhere in the path, including at its start."
+why = "//admin is read as a host by some URL parsers and as /admin by servers that merge slashes (CVE-2026-26205, CVE-2026-72533)."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]+)*//"']
+
+[rule.dot_segment]
+n = 20
+section = "A4.4"
+layer = "target"
+rule = "No segment is . or .. ."
+why = "Dot segments are resolved by some hops and not others, so /public/../admin passes a /public rule and reaches /admin."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*)*/\.\.?(?:[/?]|$)"']
+
+[rule.trailing_slash]
+n = 21
+section = "A4.4"
+layer = "target"
+rule = "A path other than / does not end with /."
+why = "Routers match /admin and /admin/ differently, so an access rule for one misses the other."
+compat = "Preserved as sent."
+export = "secrule"
+sec_strict = ['REQUEST_URI_RAW "@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]+)+/(?:\?|$)"']
+
+[rule.path_too_deep]
+n = 22
+section = "A2"
+layer = "target"
+rule = "At most max_path_segments segments (default 64)."
+why = "Bounds work and memory; hops with different limits see different requests."
+export = "secrule"
+export_note = "Uses the default limit."
+sec = ['REQUEST_URI_RAW "@rx ^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?(?:/[^/?]*){65}"']
+
+[rule.empty_query]
+n = 23
+section = "A4.5"
+layer = "target"
+rule = "A ? is followed by a query: a lone ? is refused."
+why = "Some caches and routers drop a lone ?, others keep it, so cache keys and routes differ."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^[^?]*\?$"']
+
+[rule.empty_param]
+n = 24
+section = "A4.5"
+layer = "target"
+rule = "No empty parameter: no &&, and no & at the start or end of the query."
+why = "Parameter parsers skip, keep or merge empty parameters differently."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^[^?]*\?(?:&|.*&&|.*&$)"']
+
+[rule.bad_param_name]
+n = 25
+section = "A4.5"
+layer = "target"
+rule = "Parameter names are non-empty and unreserved characters only: no percent-encoding, no sub-delimiters."
+why = "A check reads SAML%52equest as a different name from the SAMLRequest the application decodes (CVE-2026-117691)."
+export = "secrule"
+sec = ['REQUEST_URI_RAW "@rx ^[^?]*\?(?:[^&]*&)*(?:[A-Za-z0-9._~-]*[^A-Za-z0-9._~&=-]|=)"']
+
+[rule.duplicate_param]
+n = 26
+section = "A4.5"
+layer = "target"
+rule = "Each parameter name appears once."
+why = "HTTP parameter pollution: frameworks take the first, the last or all values of a repeated name, so a check and the application read different values."
+compat = "Allowed and preserved in order."
+export = "state"
+export_note = "Needs a comparison between parameters; a SecRule operator can't refer to another parameter's name."
+
+[rule.too_many_params]
+n = 27
+section = "A2"
+layer = "target"
+rule = "At most max_query_params parameters (default 128)."
+why = "Parameter limits differ between hops (some silently drop the rest), and bound work."
+export = "secrule"
+export_note = "Uses the default limit."
+sec = ['&ARGS_GET "@gt 128"']
+
+# ---- Field lines ---------------------------------------------------------------------------------------------------
+
+[rule.bad_field_line]
+n = 28
+section = "A5.1"
+layer = "field line"
+rule = "Every field line is a non-empty token name, a colon, then the value."
+why = "Lines without a colon or with an empty name are skipped by some parsers and joined or refused by others."
+export = "framing"
+
+[rule.space_before_colon]
+n = 29
+section = "A5.1"
+layer = "field line"
+rule = "No whitespace between a field name and its colon."
+why = "Transfer-Encoding : chunked is honoured by some parsers and ignored by others, the classic TE.TE obfuscation."
+export = "framing"
+
+[rule.obs_fold]
+n = 30
+section = "A5.1"
+layer = "field line"
+rule = "No line folding: a field line never starts with a space or tab."
+why = "A folded value is unfolded by some parsers and dropped or refused by others, so Transfer-Encoding: chunked plus a folded line means different things."
+export = "framing"
+
+[rule.bad_field_char]
+n = 31
+section = "A5.1"
+layer = "field line"
+rule = "Field values hold only visible ASCII, spaces and tabs: no NUL, CR, LF, other controls or octets of 0x80 or more."
+why = "A vertical tab before chunked (CVE-2019-18277) or a NUL is trimmed by one parser and kept by another."
+compat = "Octets of 0x80 or more are allowed in values and preserved."
+export = "secrule"
+sec_strict = ['REQUEST_HEADERS|REQUEST_HEADERS_NAMES "@rx [^\x09\x20-\x7e]"']
+sec_compat = ['REQUEST_HEADERS|REQUEST_HEADERS_NAMES "@rx [\x00-\x08\x0a-\x1f\x7f]"']
+
+[rule.field_line_too_long]
+n = 32
+section = "A2"
+layer = "field line"
+rule = "Each field line, and its canonical form name: value, is at most max_field_line octets (default 8192)."
+why = "Hops with different line limits disagree on which fields exist."
+export = "partial"
+export_note = "Measures the value only, against the default limit less the shortest name."
+sec = ['REQUEST_HEADERS "@gt 8189" ~~ t:length']
+
+[rule.too_many_headers]
+n = 33
+section = "A2"
+layer = "field line"
+rule = "At most max_header_count field lines (default 100)."
+why = "Some servers silently drop fields past their limit, so a check and the application see different fields."
+export = "secrule"
+export_note = "Uses the default limit."
+sec = ['&REQUEST_HEADERS "@gt 100"']
+
+[rule.headers_too_large]
+n = 34
+section = "A2"
+layer = "field line"
+rule = "All field lines together, and in canonical form, are at most max_header_bytes octets (default 16384)."
+why = "Header-size limits differ between hops; bounds memory."
+export = "server-limit"
+export_note = "No SecRule variable holds the size of the whole header section: set the server's own limit (nginx large_client_header_buffers, Caddy max_header_size)."
+
+[rule.duplicate_field]
+n = 35
+section = "A5.4"
+layer = "field line"
+rule = "These fields appear at most once: content-length, transfer-encoding, authorization, proxy-authorization, content-type, cookie, expect, connection, upgrade, origin, referer (and host, below)."
+why = "With two values, one hop takes the first and another the last, the root of CL.CL smuggling and of duplicate-credential confusion."
+export = "secrule"
+export_note = "The server's parser may already have merged or refused duplicates."
+sec = ['&REQUEST_HEADERS:Content-Length|&REQUEST_HEADERS:Transfer-Encoding|&REQUEST_HEADERS:Authorization|&REQUEST_HEADERS:Proxy-Authorization|&REQUEST_HEADERS:Content-Type|&REQUEST_HEADERS:Cookie|&REQUEST_HEADERS:Expect|&REQUEST_HEADERS:Connection|&REQUEST_HEADERS:Upgrade|&REQUEST_HEADERS:Origin|&REQUEST_HEADERS:Referer "@gt 1"']
+
+[rule.bad_content_length]
+n = 36
+section = "A5.5"
+layer = "field line"
+rule = "content-length is 1 to 19 digits: no sign, no list, no inner whitespace, no leading zero unless it is 0."
+why = "Content-Length: 5, 5 or +5 or 05 is accepted as 5 by some parsers and refused or read otherwise by others (CL.CL desync)."
+export = "secrule"
+sec = ['REQUEST_HEADERS:Content-Length "!@rx ^(?:0|[1-9][0-9]{0,18})$"']
+
+[rule.unsupported_te]
+n = 37
+section = "A5.5"
+layer = "field line"
+rule = "transfer-encoding is exactly chunked (any case): no other coding, no list."
+why = "chunked, identity or xchunked makes one hop frame by chunks and another by length (TE.TE)."
+export = "secrule"
+sec = ['REQUEST_HEADERS:Transfer-Encoding "!@streq chunked" ~~ t:lowercase']
+
+[rule.cl_and_te]
+n = 38
+section = "A5.5"
+layer = "field line"
+rule = "A request carries content-length or transfer-encoding, never both."
+why = "The classic CL.TE and TE.CL desync: one hop frames by length, the other by chunks, and the leftover becomes a second request."
+export = "secrule"
+export_note = "Some servers drop Content-Length when Transfer-Encoding is present before the WAF sees the request."
+sec = ['&REQUEST_HEADERS:Content-Length "@gt 0" && &REQUEST_HEADERS:Transfer-Encoding "@gt 0"']
+
+[rule.body_not_allowed]
+n = 39
+section = "A5.5"
+layer = "field line"
+rule = "GET and HEAD carry no content-length or transfer-encoding field at all, whatever the value (Content-Length: 0 included)."
+why = "Many servers ignore a body on GET or HEAD and read it as the next request: the 0.CL desync (Kettle 2025)."
+compat = "Not checked; framing on GET or HEAD follows the framing rules."
+export = "secrule"
+sec_strict = ['REQUEST_METHOD "@rx ^(?:GET|HEAD)$" && &REQUEST_HEADERS:Content-Length|&REQUEST_HEADERS:Transfer-Encoding "@gt 0"']
+
+[rule.bad_connection]
+n = 40
+section = "A5.7"
+layer = "field line"
+rule = "connection is exactly close or keep-alive (any case): it names no other field."
+why = "Connection: close, Authorization makes a proxy delete an end-to-end header such as credentials (hop-by-hop abuse)."
+export = "secrule"
+sec = ['REQUEST_HEADERS:Connection "!@rx ^(?:close|keep-alive)$" ~~ t:lowercase']
+
+[rule.upgrade_unsupported]
+n = 41
+section = "A5.7"
+layer = "field line"
+rule = "No upgrade field (v0.1 has no WebSocket support)."
+why = "A proxy that tunnels after Upgrade before the server agrees forwards the following bytes unchecked (CVE-2026-2833, h2c and WebSocket smuggling)."
+export = "secrule"
+sec = ['&REQUEST_HEADERS:Upgrade "@gt 0"']
+
+[rule.bad_expect]
+n = 42
+section = "A5.7"
+layer = "field line"
+rule = "No expect field."
+why = "A client waiting for 100 Continue and a front end that answers it, or forwards the head without its body, disagree on where the next request starts (Expect desyncs, Kettle 2025)."
+compat = "Only Expect: 100-continue (any case) is allowed."
+export = "secrule"
+sec_strict = ['&REQUEST_HEADERS:Expect "@gt 0"']
+sec_compat = ['REQUEST_HEADERS:Expect "!@streq 100-continue" ~~ t:lowercase']
+
+[rule.bad_te]
+n = 43
+section = "A5.7"
+layer = "field line"
+rule = "The te field, if present, is exactly trailers (any case). It is stripped from the canonical form."
+why = "Other TE values ask for codings that hops handle differently."
+export = "secrule"
+sec = ['REQUEST_HEADERS:TE "!@streq trailers" ~~ t:lowercase']
+
+[rule.override_header]
+n = 44
+section = "A5.7"
+layer = "field line"
+rule = "No X-Original-URL, X-Rewrite-URL, X-HTTP-Method-Override, X-HTTP-Method or X-Method-Override field."
+why = "The framework routes by a header the proxy never checked, so /public with X-Original-URL: /admin serves /admin."
+export = "secrule"
+sec = ['&REQUEST_HEADERS:X-Original-URL|&REQUEST_HEADERS:X-Rewrite-URL|&REQUEST_HEADERS:X-HTTP-Method-Override|&REQUEST_HEADERS:X-HTTP-Method|&REQUEST_HEADERS:X-Method-Override "@gt 0"']
+
+[rule.forwarding_header]
+n = 45
+section = "A5.7"
+layer = "field line"
+rule = "Client-sent forwarding fields (Forwarded, X-Forwarded-For/-Host/-Proto/-Port, X-Real-IP, X-Client-IP) are stripped by default, or refused with client_forwarding = reject."
+why = "A client-sent X-Forwarded-For fakes the address that allowlists and rate limits trust."
+export = "secrule"
+export_note = "Off unless tx.exunique_reject_forwarding=1. A WAF can't strip fields: strip them at the gateway (nginx proxy_set_header X-Forwarded-For $remote_addr)."
+sec = ['TX:EXUNIQUE_REJECT_FORWARDING "@eq 1" && &REQUEST_HEADERS:Forwarded|&REQUEST_HEADERS:X-Forwarded-For|&REQUEST_HEADERS:X-Forwarded-Host|&REQUEST_HEADERS:X-Forwarded-Proto|&REQUEST_HEADERS:X-Forwarded-Port|&REQUEST_HEADERS:X-Real-IP|&REQUEST_HEADERS:X-Client-IP "@gt 0"']
+
+# ---- Host and authority --------------------------------------------------------------------------------------------
+
+[rule.missing_host]
+n = 46
+section = "A5.3"
+layer = "host"
+rule = "Exactly one host field: none is refused."
+why = "Without Host, each hop falls back to a different default virtual host."
+export = "secrule"
+sec = ['&REQUEST_HEADERS:Host "@eq 0"']
+
+[rule.duplicate_host]
+n = 47
+section = "A5.3"
+layer = "host"
+rule = "Exactly one host field: two are refused."
+why = "Routing takes one Host and the application the other (Host header attacks, Kettle 2013)."
+export = "secrule"
+sec = ['&REQUEST_HEADERS:Host "@gt 1"']
+
+[rule.bad_host]
+n = 48
+section = "A5.3"
+layer = "host"
+rule = "Host is an LDH name (labels of 1 to 63, 253 in all, no trailing dot), strict dotted-quad IPv4, or canonical bracketed IPv6, with an optional port 1 to 65535. No userinfo. A name whose last label looks numeric must be strict IPv4."
+why = "user@host, trailing dots, 010.0.0.1 or 0x7f.1 make routing, caches, password-reset links and SSRF filters each pick a different host."
+export = "partial"
+export_note = "IPv6 is checked for its characters only, not for RFC 5952 canonical form."
+sec = [
+  'REQUEST_HEADERS:Host "!@rx ^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?|\[[0-9a-f:]+\])(?::[1-9][0-9]{0,4})?$"',
+  'REQUEST_HEADERS:Host "@rx ^(?:[^:\[]*\.)?(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?::[0-9]+)?$" && REQUEST_HEADERS:Host "!@rx ^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?::[0-9]+)?$"',
+  'REQUEST_HEADERS:Host "@rx ^[^:\[]{254,}|:(?:6553[6-9]|655[4-9][0-9]|65[6-9][0-9]{2}|6[6-9][0-9]{3}|[7-9][0-9]{4})$"',
+]
+
+[rule.host_not_allowed]
+n = 49
+section = "A5.3"
+layer = "host"
+rule = "If allowed_hosts is set, the canonical host is one of them (421)."
+why = "Requests for hosts you don't serve reach default virtual hosts and internal services (SSRF, cache poisoning)."
+export = "config"
+export_note = "Depends on your allowed_hosts: add a rule such as REQUEST_HEADERS:Host \"!@rx ^(?:a\\.example|b\\.example)(?::[0-9]+)?$\"."
+
+# ---- Body ----------------------------------------------------------------------------------------------------------
+
+[rule.body_too_large]
+n = 50
+section = "A2"
+layer = "body"
+rule = "The decoded body is at most max_body octets (default 10485760), and shorter than 10^19."
+why = "Body limits that differ between hops cut a request in different places; bounds memory."
+export = "partial"
+export_note = "Checks Content-Length only; a chunked body's size needs the raw bytes (or SecRequestBodyLimit)."
+sec = ['REQUEST_HEADERS:Content-Length "@gt 10485760"']
+
+[rule.incomplete_body]
+n = 51
+section = "A5.5"
+layer = "body"
+rule = "Exactly content-length octets follow the head: fewer is refused (a request still arriving is refused at its end)."
+why = "A short body makes a front end wait while a back end takes the next request's bytes as body."
+export = "framing"
+
+[rule.trailing_data]
+n = 52
+section = "A5.5"
+layer = "body"
+rule = "Nothing follows the body: no extra octets, no second request."
+why = "Bytes after the body are a smuggled request to any hop that reuses the connection."
+export = "framing"
+
+[rule.bad_chunk]
+n = 53
+section = "A5.6"
+layer = "body"
+rule = "Chunk sizes are 1 to 16 hex digits without leading zeros, the last chunk is exactly 0, and chunk data ends with exactly CRLF."
+why = "00005, 17-digit sizes or a bare LF after chunk data are read as different lengths by different parsers (funky chunks, 2025)."
+export = "framing"
+
+[rule.chunk_ext]
+n = 54
+section = "A5.6"
+layer = "body"
+rule = "No chunk extensions (;name=value after a chunk size)."
+why = "Quoted extensions with line breaks end a chunk early in some parsers (CVE-2026-140392)."
+compat = "Extensions of the form ;token or ;token=token, with no whitespace, are allowed and discarded."
+export = "framing"
+
+[rule.trailers]
+n = 55
+section = "A5.6"
+layer = "body"
+rule = "No trailer fields after the last chunk."
+why = "Trailers are merged into the head by some hops and dropped by others, so a field one hop checked another never sees."
+export = "framing"
+
+[rule.too_many_chunks]
+n = 56
+section = "A2"
+layer = "body"
+rule = "At most max_chunk_count chunks (default 4096)."
+why = "Bounds work per request."
+export = "framing"
+
+# ---- Attacks: published incidents ----------------------------------------------------------------------------------
+
+[attack.watchfire-2005]
+name = "HTTP Request Smuggling (Watchfire)"
+date = "2005"
+kind = "class"
+covered = "yes"
+summary = "The paper that named request smuggling: two Content-Length fields, or Content-Length with Transfer-Encoding, read differently by a proxy and a server."
+refs = ["Linhart, Klein, Heled, Orrin, Watchfire 2005", "CWE-444", "RFC 9112 §11.2"]
+rules = ["cl_and_te", "duplicate_field", "bad_content_length"]
+cases = ["SMG-001", "SMG-002", "SMG-003"]
+
+[attack.crlf-response-splitting]
+name = "CRLF injection and response splitting"
+date = "2004"
+kind = "class"
+covered = "partial"
+summary = "An encoded CR LF in a target or value becomes a real line break in a header the server writes. check() refuses encoded controls in the target and raw controls in fields; injection through a decoded body is the application's job."
+refs = ["Amit Klein, \"Divide and Conquer\", 2004", "CWE-113"]
+rules = ["encoded_control", "bad_field_char", "bare_cr", "bare_lf"]
+cases = ["PTH-011", "HDR-011"]
+
+[attack.iis-unicode-2000]
+name = "IIS Unicode traversal"
+date = "2000"
+kind = "incident"
+covered = "yes"
+summary = "Overlong UTF-8 (%c0%af) decoded to / after IIS's traversal check, so ../ reached outside the web root."
+refs = ["CVE-2000-0884", "MS00-078"]
+rules = ["bad_utf8"]
+cases = ["PTH-010"]
+
+[attack.host-header-2013]
+name = "Practical HTTP Host header attacks"
+date = "2013"
+kind = "class"
+covered = "partial"
+summary = "Duplicate or odd Host values, absolute-form targets and override headers poison password-reset links and caches and reach internal virtual hosts. Whether a valid but unexpected host is refused depends on allowed_hosts."
+refs = ["James Kettle, 2013"]
+rules = ["duplicate_host", "bad_host", "missing_host", "host_not_allowed", "absolute_form", "forwarding_header"]
+cases = ["HDR-001", "HDR-002", "HDR-003", "HDR-004", "HDR-005", "PTH-015"]
+
+[attack.hpp-2009]
+name = "HTTP parameter pollution"
+date = "2009"
+kind = "class"
+covered = "yes"
+summary = "A repeated parameter name is read as the first, last or joined value by different components."
+refs = ["Carettoni and di Paola, OWASP AppSec EU 2009"]
+rules = ["duplicate_param", "empty_param", "bad_param_name", "bad_target_char"]
+cases = ["QRY-002", "QRY-003", "QRY-004"]
+
+[attack.orange-tsai-2018]
+name = "Breaking Parser Logic (path parameters)"
+date = "2018"
+kind = "class"
+covered = "yes"
+summary = "/..;/ is a plain segment to a proxy and .. to a Java server that strips path parameters."
+refs = ["Orange Tsai, Black Hat USA 2018"]
+rules = ["bad_target_char", "dot_segment"]
+cases = ["PTH-008", "PTH-009"]
+
+[attack.kettle-2019]
+name = "HTTP Desync Attacks: Request Smuggling Reborn (PayPal login page)"
+date = "2019-08-07"
+kind = "incident"
+covered = "yes"
+summary = "CL.TE and TE.CL desyncs with obfuscated Transfer-Encoding, used against PayPal's login page and others."
+refs = ["James Kettle, PortSwigger 2019"]
+rules = ["cl_and_te", "unsupported_te", "space_before_colon", "obs_fold", "bad_field_char", "duplicate_field"]
+cases = ["SMG-001", "SMG-006", "SMG-007", "SMG-008", "SMG-009"]
+
+[attack.hop-by-hop-2019]
+name = "Abusing hop-by-hop headers"
+date = "2019"
+kind = "class"
+covered = "yes"
+summary = "Connection: close, X-Forwarded-For makes a proxy remove a header that the back end relies on."
+refs = ["Nathan Davison, 2019"]
+rules = ["bad_connection"]
+cases = ["HDR-009"]
+
+[attack.websocket-h2c-smuggling]
+name = "WebSocket and h2c upgrade smuggling"
+date = "2019"
+kind = "class"
+covered = "yes"
+summary = "A proxy tunnels after an Upgrade request that the server refused, so later requests pass unchecked."
+refs = ["Mikhail Egorov, 2019", "Jake Miller, Bishop Fox 2020"]
+rules = ["upgrade_unsupported", "bad_connection"]
+cases = ["HDR-010"]
+
+[attack.haproxy-2019]
+name = "HAProxy vertical tab before chunked"
+date = "2019-09-19"
+kind = "incident"
+covered = "yes"
+summary = "Transfer-Encoding:\\x0bchunked: HAProxy in legacy mode and the server behind it disagreed on where a request ended."
+refs = ["CVE-2019-18277"]
+rules = ["bad_field_char"]
+
+[attack.apache-2021]
+name = "Apache httpd 2.4.49 and 2.4.50 path traversal"
+date = "2021-10-05"
+kind = "incident"
+covered = "yes"
+summary = ".%2e/ slipped past the path check and was decoded later; the 2.4.50 fix was bypassed with %%32%65. Exploited in the wild."
+refs = ["CVE-2021-41773", "CVE-2021-42013"]
+rules = ["encoded_dot", "bad_percent", "double_encoding"]
+cases = ["PTH-004", "PTH-007"]
+
+[attack.h2-downgrade-2021]
+name = "HTTP/2 downgrade smuggling (H2.CL, H2.TE)"
+date = "2021"
+kind = "class"
+covered = "partial"
+summary = "A front end turns HTTP/2 into HTTP/1.1 that carries conflicting framing or injected line breaks. check() reads HTTP/1.1 only: it covers this when the sanitizer hop sits behind the downgrading proxy and checks what it produced."
+refs = ["James Kettle, \"HTTP/2: The Sequel is Always Worse\", 2021"]
+rules = ["cl_and_te", "bad_content_length", "bad_field_char", "trailing_data"]
+
+[attack.client-side-desync-2022]
+name = "Browser-powered and client-side desync (CL.0)"
+date = "2022"
+kind = "class"
+covered = "partial"
+summary = "A server that ignores Content-Length on some endpoints reads the body as the next request. Refused for GET and HEAD; a POST to an endpoint that ignores its body is still read twice by that server, and the hop's one request per connection keeps the leftover off other users' connections."
+refs = ["James Kettle, \"Browser-Powered Desync Attacks\", 2022"]
+rules = ["body_not_allowed", "trailing_data"]
+cases = ["SMG-022", "SMG-023"]
+
+[attack.te0-2024]
+name = "TE.0 request smuggling"
+date = "2024"
+kind = "class"
+covered = "partial"
+summary = "A back end ignores Transfer-Encoding and frames a chunked request as if it had no body. The sanitizer hop and the library forward only the de-chunked canonical form with content-length, so the back end sees one framing; a WAF export can't change the bytes."
+refs = ["Arnolfo, Gregorio and medusa, 2024"]
+rules = ["unsupported_te", "body_not_allowed"]
+cases = ["BAS-004", "SMG-024"]
+
+[attack.kettle-2025-expect]
+name = "Expect-based desyncs (HTTP/1.1 must die)"
+date = "2025-08-06"
+kind = "class"
+covered = "yes"
+summary = "Vanilla and obfuscated Expect headers make front and back ends disagree on whether the body follows; it exposed infrastructure at Akamai, Cloudflare and Netlify."
+refs = ["James Kettle, \"HTTP/1.1 must die: the desync endgame\", Black Hat USA 2025"]
+rules = ["bad_expect"]
+cases = ["HDR-014", "HDR-019"]
+
+[attack.kettle-2025-0cl]
+name = "0.CL desync (HTTP/1.1 must die)"
+date = "2025-08-06"
+kind = "class"
+covered = "yes"
+summary = "A front end ignores the body of a GET or HEAD and the back end reads it, or the reverse."
+refs = ["James Kettle, \"HTTP/1.1 must die: the desync endgame\", Black Hat USA 2025"]
+rules = ["body_not_allowed", "incomplete_body"]
+cases = ["SMG-022", "SMG-023", "SMG-024"]
+
+[attack.funky-chunks-2025]
+name = "Funky chunks: ambiguous chunk line terminators"
+date = "2025"
+kind = "class"
+covered = "yes"
+summary = "Chunk lines ended by bare LF, or extensions holding line breaks, are read as different chunk boundaries (TERM.EXT, EXT.TERM)."
+refs = ["Jeppe Bonde Weikop, 2025", "RFC 9112 §7.1"]
+rules = ["bad_chunk", "chunk_ext", "bare_lf"]
+cases = ["SMG-011", "SMG-012", "SMG-016", "SMG-017"]
+
+[attack.waffled-2025]
+name = "WAFFLED: parsing discrepancies that bypass WAFs"
+date = "2025"
+kind = "class"
+covered = "partial"
+summary = "Most WAFFLED bypasses live in body formats (multipart boundaries, JSON, charsets), which check() does not parse. It covers the head side: one Content-Type, no obs-text, strict framing."
+refs = ["Akhavani et al., ACSAC 2025"]
+rules = ["duplicate_field", "bad_field_char", "cl_and_te"]
+cases = ["HDR-012"]
+
+[attack.opa-envoy-2026]
+name = "OPA policies for Envoy: a path starting with //"
+date = "2026-02-18"
+kind = "incident"
+covered = "yes"
+summary = "//admin made the opa-envoy-plugin judge a different path from the one the backend served."
+refs = ["CVE-2026-26205"]
+rules = ["empty_segment"]
+cases = ["PTH-001"]
+
+[attack.portainer-2026]
+name = "Portainer double-slash access-control bypass"
+date = "2026"
+kind = "incident"
+covered = "yes"
+summary = "An empty path segment slipped past a path-prefix rule."
+refs = ["CVE-2026-72533"]
+rules = ["empty_segment"]
+cases = ["PTH-001"]
+
+[attack.pingora-2026]
+name = "Cloudflare Pingora: bytes forwarded after Upgrade"
+date = "2026-03-05"
+kind = "incident"
+covered = "yes"
+summary = "Pingora before 0.8.0 forwarded bytes after an Upgrade request before the server agreed, so they could become a smuggled request."
+refs = ["CVE-2026-2833"]
+rules = ["upgrade_unsupported"]
+cases = ["HDR-010"]
+
+[attack.tinyproxy-2026]
+name = "tinyproxy request smuggling"
+date = "2026-06-17"
+kind = "incident"
+covered = "yes"
+summary = "Smuggling through Content-Length and Transfer-Encoding desync, and through duplicate Content-Length headers."
+refs = ["CVE-2026-54387", "CVE-2026-54388"]
+rules = ["cl_and_te", "duplicate_field"]
+cases = ["SMG-001", "SMG-002"]
+
+[attack.crlf-desync-2026]
+name = "CRLF-powered desync attacks"
+date = "2026-08-05"
+kind = "incident"
+covered = "yes"
+summary = "An encoded line break in the path, decoded by a proxy setting that rebuilds the upstream target, split one request into two."
+refs = ["PortSwigger, \"CRLF-Powered Desync Attacks: Beheading HTTP Streams\", 2026"]
+rules = ["encoded_control"]
+cases = ["PTH-011"]
+
+[attack.envoy-istio-2026]
+name = "Envoy and Istio: path parameters"
+date = "2026-08-26"
+kind = "incident"
+covered = "yes"
+summary = "Envoy matched the raw path while Tomcat-style backends strip ;parameters, so route rules and the backend chose different resources."
+refs = ["CVE-2026-73511"]
+rules = ["bad_target_char"]
+cases = ["PTH-008", "PTH-009"]
+
+[attack.fastify-2026]
+name = "@fastify/reply-from: backslash dot-segments"
+date = "2026-11-02"
+kind = "incident"
+covered = "yes"
+summary = "The proxy checked for ../ but not ..\\, so backslash dot-segments reached unintended upstream paths."
+refs = ["CVE-2026-117518"]
+rules = ["bad_target_char", "encoded_separator"]
+cases = ["PTH-013", "PTH-006"]
+
+[attack.keycloak-2026]
+name = "Keycloak percent-encoded parameter names"
+date = "2026"
+kind = "incident"
+covered = "yes"
+summary = "SAML%52equest was a different parameter to the check and the same one to the application."
+refs = ["CVE-2026-117691"]
+rules = ["bad_param_name"]
+cases = ["QRY-001"]
+
+[attack.actix-2026]
+name = "actix-http: CRLF inside a quoted chunk extension"
+date = "2026-11-16"
+kind = "incident"
+covered = "yes"
+summary = "A line break inside a quoted chunk extension ended the body early, smuggling a request behind connection-reusing proxies."
+refs = ["CVE-2026-140392"]
+rules = ["chunk_ext"]
+cases = ["SMG-011"]
+
+[attack.grav-2026]
+name = "venomous-maker Grav web server smuggling"
+date = "2026-12-18"
+kind = "incident"
+covered = "yes"
+summary = "Four request-smuggling weaknesses before 1.21.0: Content-Length plus Transfer-Encoding, duplicate Content-Length, a space before the colon, and bare line feeds."
+refs = ["VulnCheck advisories, 2026"]
+rules = ["cl_and_te", "duplicate_field", "space_before_colon", "bare_lf"]
+cases = ["SMG-001", "SMG-002", "SMG-008", "SMG-010"]
+
+[attack.override-headers]
+name = "URL and method override headers"
+date = "2014"
+kind = "class"
+covered = "yes"
+summary = "X-Original-URL, X-Rewrite-URL and X-HTTP-Method-Override make a framework route by a header that the proxy never checked."
+refs = ["CWE-436"]
+rules = ["override_header"]
+cases = ["HDR-007", "HDR-008"]
+
+[attack.xff-spoofing]
+name = "Spoofed forwarding headers"
+date = "2008"
+kind = "class"
+covered = "yes"
+summary = "A client-sent X-Forwarded-For or Forwarded fakes the client address used by allowlists and rate limits; stripped by default."
+refs = ["CWE-290", "RFC 7239"]
+rules = ["forwarding_header"]
+cases = ["BAS-008"]
+
+[attack.resource-limits]
+name = "Oversized heads and bodies"
+date = "1999"
+kind = "class"
+covered = "partial"
+summary = "Huge request lines, header sections, parameter or chunk counts exhaust memory or hit different limits per hop. Every limit is checked; volumetric floods and slow clients (Slowloris) are the gateway's job."
+refs = ["CWE-400", "SPEC.md §A2"]
+rules = ["request_line_too_long", "field_line_too_long", "headers_too_large", "too_many_headers", "body_too_large", "path_too_deep", "too_many_params", "too_many_chunks"]
+cases = ["HDR-013"]
+
+# ---- Harness mutation shapes (harness/mutate) ----------------------------------------------------------------------
+
+[attack.mut-eol]
+name = "mutation eol: CRLF replaced by LF, CR, CRCRLF or LF CR"
+kind = "mutation"
+covered = "yes"
+rules = ["bare_lf", "bare_cr"]
+cases = ["SMG-010"]
+
+[attack.mut-name-case]
+name = "mutation name-case: field-name case flipped"
+kind = "mutation"
+covered = "yes"
+summary = "Not an ambiguity: names are case-insensitive and the canonical form lowercases them (BAS-007)."
+rules = []
+cases = ["BAS-007"]
+
+[attack.mut-colon-ws]
+name = "mutation colon-ws: SP or HTAB before a colon"
+kind = "mutation"
+covered = "yes"
+rules = ["space_before_colon"]
+cases = ["SMG-008"]
+
+[attack.mut-dup-field]
+name = "mutation dup-field: content-length, transfer-encoding or host repeated"
+kind = "mutation"
+covered = "yes"
+rules = ["duplicate_field", "duplicate_host", "cl_and_te"]
+cases = ["SMG-002", "HDR-002", "HDR-015"]
+
+[attack.mut-obs-fold]
+name = "mutation obs-fold: a value continued on a folded line"
+kind = "mutation"
+covered = "yes"
+rules = ["obs_fold"]
+cases = ["SMG-009"]
+
+[attack.mut-te]
+name = "mutation te: Transfer-Encoding value changed or added"
+kind = "mutation"
+covered = "yes"
+rules = ["unsupported_te", "cl_and_te", "body_not_allowed"]
+cases = ["SMG-006", "SMG-007"]
+
+[attack.mut-cl]
+name = "mutation cl: Content-Length value changed or added"
+kind = "mutation"
+covered = "yes"
+rules = ["bad_content_length", "cl_and_te", "incomplete_body", "trailing_data", "body_not_allowed"]
+cases = ["SMG-003", "SMG-004", "SMG-005", "SMG-015", "SMG-018"]
+
+[attack.mut-chunk]
+name = "mutation chunk: chunk-size line changed or trailers added"
+kind = "mutation"
+covered = "yes"
+rules = ["bad_chunk", "chunk_ext", "trailers", "too_many_chunks"]
+cases = ["SMG-011", "SMG-012", "SMG-013", "SMG-016", "SMG-017"]
+
+[attack.mut-line]
+name = "mutation line: request line changed"
+kind = "mutation"
+covered = "yes"
+rules = ["bad_request_line", "method_not_allowed", "bad_version", "leading_whitespace"]
+cases = ["SMG-019", "SMG-020", "HDR-016", "HDR-018"]
+
+[attack.mut-path]
+name = "mutation path: traversal and ambiguous tokens in the path"
+kind = "mutation"
+covered = "yes"
+rules = ["dot_segment", "encoded_dot", "encoded_separator", "double_encoding", "empty_segment", "bad_target_char", "trailing_slash", "bad_utf8"]
+cases = ["PTH-002", "PTH-004", "PTH-005", "PTH-007", "PTH-001", "PTH-008", "PTH-012", "PTH-010"]
+
+[attack.mut-query]
+name = "mutation query: duplicate parameter, &&, %26 in a value, a second ?"
+kind = "mutation"
+covered = "yes"
+rules = ["duplicate_param", "empty_param", "empty_query", "bad_param_name"]
+cases = ["QRY-002", "QRY-003", "QRY-005"]
+
+[attack.mut-host]
+name = "mutation host: case, trailing dot, ports, userinfo, two hosts, IPv6"
+kind = "mutation"
+covered = "yes"
+rules = ["bad_host", "duplicate_host"]
+cases = ["HDR-003", "HDR-004", "HDR-006", "BAS-007"]
+
+[attack.mut-byte]
+name = "mutation byte: NUL, tab, VT, FF, CR, DEL, 0x80 or 0xFF inserted into the head"
+kind = "mutation"
+covered = "yes"
+rules = ["bad_field_char", "bad_target_char", "bad_request_line", "bare_cr", "bad_field_line"]
+cases = ["HDR-011", "HDR-012"]
+
+[attack.mut-cut]
+name = "mutation cut: one head byte dropped, or the body one byte short or long"
+kind = "mutation"
+covered = "yes"
+rules = ["incomplete_head", "incomplete_body", "trailing_data", "bad_field_line"]
+cases = ["SMG-015"]
+
+# ---- Outside this catalogue: stated so the coverage claim stays honest ------------------------------------------
+
+[attack.gap-app-logic]
+name = "Injection and application bugs (SQL injection, XSS, deserialization, SSRF in app logic)"
+kind = "gap"
+covered = "no"
+summary = "These attack what the application does with an unambiguous request. check() guarantees one reading, not a safe one: keep your WAF's content rules for these."
+
+[attack.gap-body-formats]
+name = "Body formats (multipart, JSON, XML, charsets)"
+kind = "gap"
+covered = "no"
+summary = "check() frames the body but does not parse it (SPEC.md §A9)."
+
+[attack.gap-h2-h3]
+name = "HTTP/2 and HTTP/3 framing attacks (Rapid Reset, CONTINUATION floods, HPACK bombs)"
+kind = "gap"
+covered = "no"
+summary = "Out of scope for v0.1; check() reads HTTP/1.1 only."
+refs = ["CVE-2023-44487"]
+
+[attack.gap-responses]
+name = "Response-side attacks (response queue poisoning, response splitting by the server)"
+kind = "gap"
+covered = "no"
+summary = "check() reads requests only. The hop's one request per connection and connection: close on responses limit queue poisoning, but responses aren't checked."
+
+[attack.gap-tls-volume]
+name = "TLS, volumetric floods and slow clients"
+kind = "gap"
+covered = "no"
+summary = "Transport and capacity problems belong to the gateway in front."
+
+[attack.gap-path-case]
+name = "Case-insensitive back ends (IIS, Windows file systems)"
+kind = "gap"
+covered = "no"
+summary = "Paths keep their case, so /ADMIN passes a rule for /admin and reaches it on a case-insensitive back end. An optional path_case = fold is an open question for v0.2; a policy layer must match case-insensitively itself."
+
+[attack.gap-jwt]
+name = "JWT algorithm tricks"
+date = "2015"
+kind = "gap"
+covered = "partial"
+summary = "Not check()'s job: the optional mediation module (§B5) accepts only HS256 tokens with strict JSON and base64url, proved (T8–T9). Its reason codes are bad_token, expired and forbidden."
+refs = ["CVE-2015-9235"]

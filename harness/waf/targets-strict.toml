@@ -1,0 +1,5 @@
+# WAF export test targets for strict mode (`make waf`; ports match compose.yaml).
+targets = [
+  "modsecurity=127.0.0.1:18107",
+  "coraza=127.0.0.1:18109",
+]

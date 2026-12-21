@@ -1,0 +1,16 @@
+# Caddy 2.11.9 with coraza-caddy: the minimal reverse proxy of gateways/Caddyfile plus Exunique's exported rules,
+# to test rules/modsecurity/*.conf against the corpus in Coraza.
+{
+	auto_https off
+	admin off
+	order coraza_waf first
+}
+
+:8080 {
+	coraza_waf {
+		directives `
+			Include /etc/exunique/main.conf
+		`
+	}
+	reverse_proxy echo:8080
+}

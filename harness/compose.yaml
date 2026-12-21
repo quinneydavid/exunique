@@ -71,3 +71,52 @@ services:
     restart: on-failure
     ports:
       - "127.0.0.1:18106:8080"
+
+  # WAF export test (`make waf`): ModSecurity v3 and Coraza, each loading only rules/modsecurity/exunique-<mode>.conf.
+  modsecurity-strict: &modsecurity
+    # owasp/modsecurity-crs 4.31.0-nginx-202612200312: nginx 1.30.9 with libmodsecurity 3 (CRS not loaded)
+    image: owasp/modsecurity-crs@sha256:254e73f5add9a16a8a18b170da893bf7604619a0ef1bf4156f9c0a20c42cbcfd
+    profiles: ["waf"]
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    depends_on:
+      - echo
+    volumes:
+      - ./waf/nginx-modsecurity.conf:/etc/nginx/nginx.conf:ro
+      - ./waf/main.conf:/etc/exunique/main.conf:ro
+      - ../rules/modsecurity/exunique-strict.conf:/etc/exunique/rules.conf:ro
+    ports:
+      - "127.0.0.1:18107:8080"
+
+  modsecurity-compat:
+    <<: *modsecurity
+    volumes:
+      - ./waf/nginx-modsecurity.conf:/etc/nginx/nginx.conf:ro
+      - ./waf/main.conf:/etc/exunique/main.conf:ro
+      - ../rules/modsecurity/exunique-compat.conf:/etc/exunique/rules.conf:ro
+    ports:
+      - "127.0.0.1:18108:8080"
+
+  coraza-strict: &coraza
+    # Caddy 2.11.9 with coraza-caddy v2.7.1 (local build)
+    build:
+      context: .
+      dockerfile: images/coraza.Dockerfile
+    image: harness-coraza
+    profiles: ["waf"]
+    depends_on:
+      - echo
+    volumes:
+      - ./waf/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./waf/main.conf:/etc/exunique/main.conf:ro
+      - ../rules/modsecurity/exunique-strict.conf:/etc/exunique/rules.conf:ro
+    ports:
+      - "127.0.0.1:18109:8080"
+
+  coraza-compat:
+    <<: *coraza
+    volumes:
+      - ./waf/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./waf/main.conf:/etc/exunique/main.conf:ro
+      - ../rules/modsecurity/exunique-compat.conf:/etc/exunique/rules.conf:ro
+    ports:
+      - "127.0.0.1:18110:8080"
