@@ -8,7 +8,7 @@ ghost { from Rattle.core.specs.Traits.Iterator use values };
 ghost { from Rattle.safereq_core.specs.Grammar use FieldLine, FieldLines, Framing as GFraming, cl_ok, dec_from, framing, lowered };
 ghost { from Rattle.safereq_core.specs.Code use compat_of, framing_is, line_text, line_texts, slice };
 ghost { from Rattle.safereq_core.specs.Host use CanonicalHost };
-ghost { from Rattle.safereq_core.specs.Accepts use HostValue, ProfileOk, field_line_text, fields_ok, head_bytes, host_name, host_values, kept as kept_fields, member, singletons_ok };
+ghost { from Rattle.safereq_core.specs.Accepts use HostValue, ProfileOk, bodyless, field_line_text, fields_ok, head_bytes, host_name, host_values, kept as kept_fields, member, singletons_ok, strict_ok };
 
 use crate::chars::{eq_ignore_case, is_tchar, lowercase, HTAB, SP};
 use crate::head::{Line, Lines};
@@ -71,8 +71,16 @@ fn has_seen(seen: &[Vec<u8>], name: &[u8]) -> bool
     false
 }
 
+/// GET and HEAD: a strict request with either method carries no framing field (§A5.5).
 #[total]
-pub fn check_fields(input: &[u8], lines: &Lines, profile: &Profile) -> Result<Fields, Fail>
+fn no_body_method(method: &[u8]) -> bool
+    ensures { result ≡ bodyless method.now }
+{
+    method == b"GET" || method == b"HEAD"
+}
+
+#[total]
+pub fn check_fields(input: &[u8], lines: &Lines, method: &[u8], profile: &Profile) -> Result<Fields, Fail>
     requires {
         (idx : ℕ) → elim (get_elem? lines.now.fields idx) [ None ↦ ⊤ | Some l ↦ (l.start < l.end) × (l.end ≤ length input.now) ]
     }
@@ -93,6 +101,7 @@ pub fn check_fields(input: &[u8], lines: &Lines, profile: &Profile) -> Result<Fi
                        | Some p ↦ length (field_line_text p) ≤ profile.now.limits.max_field_line
                      ])
                      × (head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields profile.now.client_forwarding fs)) ≤ profile.now.limits.max_header_bytes))
+                  → strict_ok (compat_of profile.now) (bodyless method.now) fs ≡ true
                   → ⊥
           | Ok f ↦ (fs : List (List ℕ × List ℕ))
                  × FieldLines (compat_of profile.now) (line_texts input.now lines.now.fields) fs
@@ -113,6 +122,7 @@ pub fn check_fields(input: &[u8], lines: &Lines, profile: &Profile) -> Result<Fi
                  ])
                  × (ProfileOk profile.now
                     → f.canonical_bytes ≡ head_bytes (field_line_text (host_name, f.host) ∷ map field_line_text f.kept))
+                 × (strict_ok (compat_of profile.now) (bodyless method.now) fs ≡ true)
         ]
     }
 {
@@ -203,6 +213,15 @@ pub fn check_fields(input: &[u8], lines: &Lines, profile: &Profile) -> Result<Fi
                 ClientForwarding::Reject => return fail(Reason::ForwardingHeader, s),
                 ClientForwarding::Strip => strip = true,
                 ClientForwarding::Preserve => {}
+            }
+        }
+        // Strict only, after the line's own rules: no Expect at all, no framing on GET or HEAD (§A5.5, §A5.7).
+        if !profile.is_compat() {
+            if n == b"expect" {
+                return fail(Reason::BadExpect, vs);
+            }
+            if no_body_method(method) && (n == b"content-length" || n == b"transfer-encoding") {
+                return fail(Reason::BodyNotAllowed, s);
             }
         }
         if !strip && !among(n, &STRIPPED) {

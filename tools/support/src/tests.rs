@@ -381,11 +381,14 @@ canonical_source = 'GET / HTTP/1.1\r\nhost: example.com\r\n\r\n'
             | Reason::HeadersTooLarge
             | Reason::TooManyHeaders
             | Reason::BodyTooLarge
-            | Reason::BadTe => {}
+            | Reason::BadTe
+            | Reason::BodyNotAllowed => {}
         }
     };
     check_reason(Reason::ClAndTe);
     check_reason(Reason::BadTe);
     assert_eq!(case::reason_from_code("bad_te"), Some(Reason::BadTe));
+    check_reason(Reason::BodyNotAllowed);
+    assert_eq!(case::reason_from_code("body_not_allowed"), Some(Reason::BodyNotAllowed));
     assert_eq!(case::reason_from_code("unknown"), None);
 }

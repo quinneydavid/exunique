@@ -11,7 +11,7 @@ Their paths start at the root of Rattle's repository, which is `third_party/ratt
 Also read `third_party/rattle/rattle/docs/GUIDE.md` once, and `third_party/rattle/rattle/tests/dialect/README.md` for the Rust dialect.
 
 ## Toolchain
-- Rattle is a git submodule (`third_party/rattle`, pinned) used through `local_path_override` in `MODULE.bazel`, as in Rattle's `tests/outside` example. Run `git submodule update --init` after cloning.
+- Rattle is a git submodule (`third_party/rattle`, pinned) used through `local_path_override` in `MODULE.bazel`, as in Rattle's `tests/outside` example. `tools/dev/fetch-rattle.sh` initializes it (or, in a copy without the gitlink such as the public release, shallow-clones the pinned commit).
 - There is no prebuilt compiler. Bootstrap it once (hours; 32 GiB RAM, ~12 cores):
   `cd third_party/rattle/rattle && PATH=$HOME/.local/gnu-coreutils/bin:$PATH ./bootstrap.sh` (needs rustup with the
   `x86_64-unknown-linux-musl` target in `../antt`, and GNU coreutils first on PATH: this VM's default is uutils).
@@ -67,6 +67,14 @@ Also read `third_party/rattle/rattle/docs/GUIDE.md` once, and `third_party/rattl
 - Precedence (§A10) is one left-to-right pass in layers: head lines and limits, request line (method, target,
   version), each field line in order, then Host present / absolute-form authority, then the body.
 - Added reason code `bad_te` (400): a `te` field other than `trailers` (§A5.7 names no code).
+- Strict refuses any `expect` field (`bad_expect`, 417, at its value), not just values other than `100-continue`:
+  a front end that answers `100 Continue` or forwards the head before the body disagrees with the back end on
+  where the next request starts (Kettle 2025, "HTTP/1.1 must die", vanilla Expect desync). Compat keeps `100-continue`.
+  The sanitizer's 100 Continue path therefore only fires in compat.
+- Added reason code `body_not_allowed` (400): strict refuses a `content-length` or `transfer-encoding` field on GET
+  or HEAD, any value, at that field line, because many servers ignore such a body and read it as the next request
+  (Kettle 2025, 0.CL desync). Both checks run after the field line's own rules, so a malformed framing field keeps
+  its own reason; they are field-line checks in the left-to-right pass (`fields.rt`, `strict_ok` in `Accepts`).
 - `RequestView` has `framed: bool` so `serialize(view)` knows whether to emit `content-length` (T5).
 - A host whose last label looks numeric (all digits, or `0x` hex) must be strict IPv4, so no parser can read it as
   IPv4 in another notation. Bracketed IPv6 with embedded IPv4 or a zone id is refused in v0.1.

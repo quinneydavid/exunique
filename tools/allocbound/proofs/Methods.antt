@@ -102,8 +102,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           _ ← naming_size _ _ G 2 "arguments" refl
           _ ←
               invoking τ t
-                (the_callee G B own.note-contract (record {})
-                  (has (calls_function own.note-contract) refl) (finding G B met))
+                (the_callee G B own.note_free-contract (record {})
+                  (has (calls_function own.note_free-contract) refl) (finding G B met))
                 (scalars [ a_usize size ]) [] "_" refl ⊑_static (passed_on B t _ suits)
                 (calls_down B 1)
                 (and_scalar G _ (a_usize size) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)

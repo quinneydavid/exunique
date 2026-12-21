@@ -11,7 +11,7 @@ from Rattle.safereq_core.specs.Accepts use
   escape_value, escapes_ok, field_line_text, field_ok, fields_ok, forwarding_allowed,
   forwarding_names, head_bytes, host_name, host_values, is_dot, kept, map_list, map_value, member,
   names_distinct, norm_escape, normalize, override_names, param_ok, params_ok, path_ok, path_view,
-  query_canonical, query_ok, query_view, segment_ok, singletons_ok, stripped_names
+  query_canonical, query_ok, query_view, segment_ok, singletons_ok, stripped_names, strict_field_ok, strict_ok
 from Rattle.safereq_core.specs.Canonical use content_length_prefix, decimal
 from Rattle.safereq_core.specs.Code use line_text, line_texts, slice
 from Rattle.safereq_core.specs.Grammar use
@@ -268,6 +268,14 @@ pub fields_ok-snoc : (fwd : profile-ClientForwarding) (fs : List (List ℕ × Li
 fields_ok-snoc fwd [] raw val _ h = grind only h
 fields_ok-snoc fwd ((k, w) ∷ rs) raw val hok h =
   grind only (hok, fields_ok-snoc fwd rs raw val (grind only hok) h)
+
+pub strict_ok-snoc : (c bl : Bool) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → strict_ok c bl fs ≡ true
+  → (c || strict_field_ok bl (lowered raw)) ≡ true
+  → strict_ok c bl (fs ++ [ (raw, val) ]) ≡ true
+strict_ok-snoc c bl [] raw val _ h = grind only h
+strict_ok-snoc c bl ((k, w) ∷ rs) raw val hok h =
+  grind only (hok, strict_ok-snoc c bl rs raw val (grind only hok) h)
 
 abbrev pub strips_of : profile-ClientForwarding → Bool
 strips_of f = elim f [

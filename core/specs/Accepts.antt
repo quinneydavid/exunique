@@ -12,7 +12,7 @@ from std.Path use ◌≡◌
 from Rattle.safereq_core.specs.Grammar use
   AllChunks, AllOf, Chunk, ExtOk, FieldLines, Filled, Form, Framing, Head, Param, Parse, RequestLine, StartsIn, Target,
   absolute, chunked, chunks_data, chunks_text, framing, hex_digit, is_hexdig, is_unreserved, length_of, lowered,
-  no_body, origin, refused, same, slashed, param_text, more_params
+  no_body, origin, refused, same, slashed, param_text, more_params, content_length, transfer_encoding
 from Rattle.safereq_core.specs.Host use HostName, Port
 from Rattle.safereq_core.specs.Target use is_literal_normal, no_double, upper_hex, utf8_ok
 from Rattle.safereq_core.specs.Code use compat_of
@@ -184,6 +184,23 @@ abbrev pub fields_ok : profile-ClientForwarding → List (List ℕ × List ℕ) 
 fields_ok fwd [] = true
 fields_ok fwd ((n, v) ∷ fs) = field_ok fwd (lowered n) v && fields_ok fwd fs
 
+-- Strict mode (§A5.5, §A5.7): no `expect` field at all, and no framing field on GET or HEAD (the Expect and 0.CL
+-- desyncs, Kettle 2025). Compat checks neither.
+abbrev pub bodyless : List ℕ → Bool
+bodyless m = same m (71 ∷ 69 ∷ 84 ∷ []) || same m (72 ∷ 69 ∷ 65 ∷ 68 ∷ [])
+
+abbrev pub expect_field : List ℕ
+expect_field = 101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ []
+
+-- One field (lowercase name) in strict mode, given whether the method is GET or HEAD.
+abbrev pub strict_field_ok : Bool → List ℕ → Bool
+strict_field_ok bl n =
+  not (same n expect_field) && (not bl || (not (same n content_length) && not (same n transfer_encoding)))
+
+abbrev pub strict_ok : Bool → Bool → List (List ℕ × List ℕ) → Bool
+strict_ok compat bl [] = true
+strict_ok compat bl ((n, v) ∷ fs) = (compat || strict_field_ok bl (lowered n)) && strict_ok compat bl fs
+
 -- The values of the Host fields (names compared lowercased).
 abbrev pub host_values : List (List ℕ × List ℕ) → List (List ℕ)
 host_values [] = []
@@ -343,6 +360,8 @@ Accepts prof input p canon =
   × CanonFits prof.limits (normalize_view prof p canon)
   -- the canonical `content-length` has at most 19 digits (§A5.5), like any accepted one (T5)
   × (ltb (length p.body) 10000000000000000000 ≡ true)
+  -- §A5.5, §A5.7 strict: no Expect, no framing on GET or HEAD
+  × (strict_ok (compat_of prof) (bodyless p.method) p.fields ≡ true)
   where
     AuthorityOk : Form → List ℕ → Type 0
     AuthorityOk origin c = Unit

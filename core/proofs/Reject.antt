@@ -12,7 +12,7 @@ from Rattle.safereq_core.crate.proofs.Hosts use
 from Rattle.safereq_core.crate.proofs.Unambiguity use field-line-unique, field-lines-unique, stop-unique
 from Rattle.safereq_core.specs.Accepts use
   HostValue, LinesFit, all_of, field_ok, fields_ok, head_bytes, host_name, host_values, member,
-  names_distinct, param_ok, params_ok, path_ok, query_view, segment_ok, singletons_ok
+  names_distinct, param_ok, params_ok, path_ok, query_view, segment_ok, singletons_ok, strict_field_ok, strict_ok
 from Rattle.safereq_core.specs.Canonical use decimal, decimal_with
 from Rattle.safereq_core.specs.Code use line_text, line_texts, slice
 from Rattle.safereq_core.specs.Grammar use
@@ -2835,4 +2835,12 @@ pub fields_ok-false-of-elem : (fwd : profile-ClientForwarding) (fs1 : List (List
 fields_ok-false-of-elem fwd [] raw val rest h = grind only h
 fields_ok-false-of-elem fwd ((n, v) ∷ fs1) raw val rest h =
   let ih = fields_ok-false-of-elem fwd fs1 raw val rest h in
+  grind only ih
+
+pub strict_ok-false-of-elem : (c bl : Bool) (fs1 : List (List ℕ × List ℕ)) (raw val : List ℕ) (rest : List (List ℕ × List ℕ))
+  → (c || strict_field_ok bl (lowered raw)) ≡ false
+  → strict_ok c bl (fs1 ++ ((raw, val) ∷ rest)) ≡ false
+strict_ok-false-of-elem c bl [] raw val rest h = grind only h
+strict_ok-false-of-elem c bl ((n, v) ∷ fs1) raw val rest h =
+  let ih = strict_ok-false-of-elem c bl fs1 raw val rest h in
   grind only ih

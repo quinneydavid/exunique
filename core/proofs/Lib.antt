@@ -74,8 +74,6 @@ from Rattle.safereq_core.crate.needs use
   fields-check_fields-overflow_add-line_len-then-not-among-3-goal,
   fields-check_fields-returns-2-goal,
   fields-check_fields-returns-goal,
-  fields-check_fields-returns-in-None-goal,
-  fields-check_fields-returns-in_err-name-goal,
   fields-content_length-loop-i-preserved-goal,
   fields-content_length-overflow_add-n-goal,
   fields-content_length-overflow_mul-n-goal,
@@ -84,6 +82,7 @@ from Rattle.safereq_core.crate.needs use
   fields-has_seen-loop-i-preserved-goal,
   fields-has_seen-returns-goal,
   fields-has_seen-returns-then-eq-goal,
+  fields-no_body_method-returns-goal,
   fields-split-loop-colon-preserved-goal,
   fields-split-loop-i-preserved-goal,
   fields-split-loop-k-preserved-goal,
@@ -263,7 +262,7 @@ from Rattle.safereq_core.crate.proofs.AcceptsProofs use
   NotDot-of-not-is_dot, StartsIn-of-get_elem?-0, all-kept-snoc,
   all_of-of-AllOf, all_segments_ok-snoc, bridge-CanonicalText, bridge-Segment, connection_name,
   decode-append, escapes_ok-append, expect_name, field_ok-cl, field_ok-connection, field_ok-expect,
-  field_ok-host, field_ok-other, field_ok-te, field_ok-transfer_encoding, fields_ok-snoc,
+  field_ok-host, field_ok-other, field_ok-te, field_ok-transfer_encoding, fields_ok-snoc, strict_ok-snoc,
   forwarding-cl, forwarding-connection, forwarding-expect, forwarding-host, forwarding-te,
   forwarding-transfer_encoding, get_elem?-append-mid, get_elem?-query_view, head_bytes-snoc,
   host_values-append, host_values-nil-of-not-member, host_values-snoc-hit, host_values-snoc-miss,
@@ -324,7 +323,7 @@ from Rattle.safereq_core.crate.proofs.Reject use
   coloned-head-hexdig,
   crlf_lines-prefix-match, decimal-all-digits, decimal-filled, decimal-injective,
   decimal-lead-zero-len1, decimal-len-le-3, decimal-len-le-5, decimal-no-lead-zero, drop-drop,
-  field-line-first-tchar, field-line-split-match, fields_ok-false-of-elem, framing_of-bad-cl,
+  field-line-first-tchar, field-line-split-match, fields_ok-false-of-elem, strict_ok-false-of-elem, framing_of-bad-cl,
   framing_of-bad-te, framing_of-both, framing_of-cl-max, framing_of-two-left, framing_of-two-right,
   host_values-hit-eq,
   names_distinct-false-dup, no_double-append-false, no_double-false-of-3, param-bad-name-char,
@@ -354,7 +353,7 @@ from Rattle.safereq_core.specs.Accepts use
   forwarding_names, framed_of, head_bytes, host_name, host_values, http_scheme, is_dot, kept as kept_fields,
   map_list, map_value, member, names_distinct, norm_escape, normalize, normalize_view,
   override_names, param_ok, params_ok, path_ok, path_view, query_canonical, query_ok, query_view,
-  segment_ok, singletons_ok, stripped_names
+  segment_ok, singletons_ok, stripped_names, bodyless, strict_field_ok, strict_ok, expect_field
 from Rattle.safereq_core.specs.Canonical use
   canonical, content_length_prefix, crlf, decimal, field_lines, length_line, target_part, version_and_host
 from Rattle.safereq_core.specs.Code use HasSegment, compat_of, framing_is, line_text, line_texts, slice
@@ -1835,6 +1834,29 @@ fields-has_seen-returns known =
     take_of_length-le ls (omega (known.loop-i-test.is, known.len.ensures.value)) in
   sym (ap (member known.args.name.now) (sym htake) ∙ known.loop-i.invariant.1)
 
+pub fields-no_body_method-returns {𝓁} : fields-no_body_method-returns-goal {𝓁}
+fields-no_body_method-returns known =
+  let m = known.args.method.now in
+  elim known.after-if-eq.branch [
+    inl way ↦
+      let hb : bodyless m ≡ true =
+        elim way.after-if-eq-2.branch [
+          inl w ↦
+            let he : m ≡ (71 ∷ 69 ∷ 84 ∷ []) = grind (with_lists, known.eq.ensures.value, w.if-eq.is) in
+            grind only (same-of-eq m (71 ∷ 69 ∷ 84 ∷ []) he)
+        | inr w ↦
+            let he : m ≡ (72 ∷ 69 ∷ 65 ∷ 68 ∷ []) = grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
+            grind only (same-of-eq m (72 ∷ 69 ∷ 65 ∷ 68 ∷ []) he)
+        ] in
+      way.value-is ∙ sym hb
+  | inr way ↦
+      let h1 : same m (71 ∷ 69 ∷ 84 ∷ []) ≡ false =
+        same-false-of-ne m (71 ∷ 69 ∷ 84 ∷ []) (λ h. grind (with_lists, h, known.eq.ensures.value, way.if-eq.is)) in
+      let h2 : same m (72 ∷ 69 ∷ 65 ∷ 68 ∷ []) ≡ false =
+        same-false-of-ne m (72 ∷ 69 ∷ 65 ∷ 68 ∷ []) (λ h. grind (with_lists, h, way.eq-else-eq.ensures.value, way.if-eq-else-eq.is)) in
+      way.value-is ∙ grind only (h1, h2)
+  ]
+
 pub fields-check_fields-loop-li-preserved {𝓁} : fields-check_fields-loop-li-preserved-goal {𝓁}
 fields-check_fields-loop-li-preserved known =
   let inp = known.args.input.now in
@@ -2251,7 +2273,33 @@ fields-check_fields-loop-li-preserved known =
          λ hpok. way.canonical_bytes-is ∙ hcb1.2 hpok
                  ∙ ap (λ k. head_bytes (elim known.if-eq-2.host [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text k)) (sym way.kept-is))
     ] in
-  (grind, (fs', hfls', hbranch.0, hseen', hbranch.1, hbranch.2, hsing', hfok', hkept', hcb2.0, hcb1.1, hcb2.1, hcb2.2))
+  let bl = bodyless known.args.method.now in
+  let hstrict' : strict_ok compat bl fs' ≡ true =
+    strict_ok-snoc compat bl fs raw val known.loop-li.invariant.1.13
+      (elim known.if-not-is_compat.branch [
+        inl way ↦
+          let hc : compat ≡ false = sym known.is_compat.ensures.value ∙ way.if-not-is_compat.is in
+          let hne_exp : same (lowered raw) expect_field ≡ false =
+            same-false-of-ne (lowered raw) expect_field (λ h.
+              grind (with_lists, hn, h, way.eq-then-not-is_compat.ensures.value, way.if-eq-then-not-is_compat.is)) in
+          elim way.not-then-no_body_method.branch [
+            inl w ↦
+              let hbl : bl ≡ false = sym way.no_body_method.ensures.value ∙ w.if-no_body_method.is in
+              grind only (hc, hne_exp, hbl)
+          | inr w ↦
+              let hne_cl : same (lowered raw) content_length ≡ false =
+                same-false-of-ne (lowered raw) content_length (λ h.
+                  grind (with_lists, hn, h, w.eq-then-no_body_method.ensures.value, w.if-eq-then-no_body_method.is)) in
+              let hne_te : same (lowered raw) transfer_encoding ≡ false =
+                same-false-of-ne (lowered raw) transfer_encoding (λ h.
+                  grind (with_lists, hn, h, w.eq-else-eq-7.ensures.value, w.if-eq-else-eq-7.is)) in
+              grind only (hc, hne_exp, hne_cl, hne_te)
+          ]
+      | inr way ↦
+          let hc : compat ≡ true = sym known.is_compat.ensures.value ∙ way.if-not-is_compat.is in
+          grind only hc
+      ]) in
+  (grind, (fs', hfls', hbranch.0, hseen', hbranch.1, hbranch.2, hsing', hfok', hkept', hcb2.0, hcb1.1, hcb2.1, hcb2.2, hstrict'))
 
 pub fields-check_fields-overflow_add-line_len-then-not-among-3 {𝓁} : fields-check_fields-overflow_add-line_len-then-not-among-3-goal {𝓁}
 fields-check_fields-overflow_add-line_len-then-not-among-3 known =
@@ -2284,610 +2332,640 @@ fields-check_fields-overflow_add-line_len-then-not-among-3 known =
   omega (known.line_len.is, hname_len, hval_len, hraw_val, hline_len, hline_bounds.0, hline_bounds.1,
          known.ranges.input-length, known.wide_words.address_space)
 
-pub fields-check_fields-returns-in_err-name {𝓁} : fields-check_fields-returns-in_err-name-goal {𝓁}
-fields-check_fields-returns-in_err-name known _ fs _ hfls _ _ _ _ _ _ =
-  let inp = known.args.input.now in
-  let ls = known.args.lines.now.fields in
-  let li = known.loop-li.li in
-  let line = known.element-value.value in
-  let compat = compat_of known.args.profile.now in
-  let fs1 = known.loop-li.invariant.1.0 in
-  let hget : get_elem? ls li ≡ Some line =
-    ap (λ l. get_elem? l li) (sym known.deref-line.ensures.value) ∙ known.element-value.is in
-  let r = check_fields-at-line compat inp ls li line fs1 fs hget known.loop-li.invariant.1.1 hfls in
-  err-of known.in_err-name.is known.split-name.ensures.value r.0 r.3
-
 pub fields-check_fields-returns {𝓁} : fields-check_fields-returns-goal {𝓁}
 fields-check_fields-returns known =
-  let inp = known.args.input.now in
-  let ls = known.args.lines.now.fields in
-  let li = known.loop-li.li in
-  let line = known.element-value.value in
-  let prof = known.args.profile.now in
-  let compat = compat_of prof in
-  let fwd = prof.client_forwarding in
-  let fs1 = known.loop-li.invariant.1.0 in
-  let hget : get_elem? ls li ≡ Some line =
-    ap (λ l. get_elem? l li) (sym known.deref-line.ensures.value) ∙ known.element-value.is in
-  let r = known.in_ok-name.field-0 in
-  let hsp = ok-of known.in_ok-name.is known.split-name.ensures.value in
-  let raw = hsp.2.0 in
-  let val = slice inp r.1 r.2 in
-  let hval : known.index-value.result.now ≡ val =
-    known.index-value.ensures.value ∙ between-eq-slice inp r.1 r.2 in
-  let hfail : elim known.after-try-name-2.value [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ] =
-    elim known.after-try-name-2.branch [
-      inl w0 ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym w0.value-is) w0.fail.ensures.value
-    | inr w0 ↦
-        elim w0.after-try-name-3.branch [
-          inl w ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-None.ensures.value
-        | inr (inl w) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-host_allowed.ensures.value
-        | inr (inr (inl w)) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_field_line.ensures.value
-        | inr (inr (inr (inl w))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_header_bytes.ensures.value
-        | inr (inr (inr (inr (inl w)))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-is_some.ensures.value
-        | inr (inr (inr (inr (inr (inl w))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-chunked.ensures.value
-        | inr (inr (inr (inr (inr (inr (inl w)))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-None-2.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-len-max_body.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-chunked-2.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-is_some-2.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-else-eq_ignore_case.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-eq.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case-2.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case-3.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-among.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-Reject.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_field_line-2.ensures.value
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_header_bytes-2.ensures.value
-        ]
-    ] in
-  err-of-fail hfail (λ _ hpok fs canon hfls href hmax hhost_ex hsing hfok hcf.
-    let sp = check_fields-at-split compat inp ls li line fs1 fs raw val hget known.loop-li.invariant.1.1 hfls hsp.2.2 in
-    elim known.after-try-name-2.branch [
-      inl w0 ↦
-        let hsing_m : member (lowered raw) prof.singleton_fields ≡ true =
-          ap (λ n. member n prof.singleton_fields) (sym hsp.2.1 ∙ sym known.deref.ensures.value)
-          ∙ sym known.is_singleton.ensures.value ∙ w0.if-is_singleton.is in
-        let hseen_m : member (lowered raw) (lowered_names fs1) ≡ true =
-          ap (member (lowered raw)) (sym known.loop-li.invariant.1.3 ∙ sym w0.deref-then-is_singleton.ensures.value)
-          ∙ ap (λ n. member n w0.deref-then-is_singleton.result.now) (sym hsp.2.1 ∙ sym w0.deref-then-is_singleton-2.ensures.value)
-          ∙ sym w0.has_seen.ensures.value ∙ w0.if-has_seen.is in
-        let hf : singletons_ok prof.singleton_fields fs ≡ false =
-          ap (singletons_ok prof.singleton_fields) sp.1
-          ∙ singletons_ok-false-dup prof.singleton_fields fs1 raw val sp.0 hsing_m hseen_m in
-        absurd (grind only (hsing, hf))
-    | inr w0 ↦
-        let hn : w0.as_slice-n.result.now ≡ lowered raw = w0.as_slice-n.ensures.value ∙ hsp.2.1 in
-        let hsing_cond : (member (lowered raw) prof.singleton_fields ≡ false)
-                       ⊎ (member (lowered raw) (lowered_names fs1) ≡ false) =
-          let hderef : known.deref.result.now ≡ lowered raw =
-            sym (grind only known.deref.ensures.value) ∙ hsp.2.1 in
-          elim w0.not-then-is_singleton.branch [
-            inl ws ↦
-              inl (ap (λ n. member n prof.singleton_fields) (sym hderef)
-                   ∙ sym known.is_singleton.ensures.value
-                   ∙ ws.if-is_singleton.is)
-          | inr ws ↦
-              let hd_seen : ws.deref-then-is_singleton.result.now ≡ lowered_names fs1 =
-                sym (grind only ws.deref-then-is_singleton.ensures.value) ∙ known.loop-li.invariant.1.3 in
-              let hd_name : ws.deref-then-is_singleton-2.result.now ≡ lowered raw =
-                sym (grind only ws.deref-then-is_singleton-2.ensures.value) ∙ hsp.2.1 in
-              inr (ap (λ n. member n (lowered_names fs1)) (sym hd_name)
-                   ∙ ap (member ws.deref-then-is_singleton-2.result.now) (sym hd_seen)
-                   ∙ sym ws.has_seen.ensures.value
-                   ∙ ws.if-has_seen.is)
-          ] in
-        elim w0.after-try-name-3.branch [
-          inl w ↦
-            let hhost : lowered raw ≡ host_name =
-              sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
-            let hnone = none-of w.in-None.is w.parse.ensures.value in
-            let heq_hv : val ≡ hhost_ex.0 =
-              host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
-            hnone hhost_ex.1 canon (subst (λ v. HostValue v hhost_ex.1 canon) (sym (hval ∙ heq_hv)) hhost_ex.3)
-        | inr (inl w) ↦
-            let hhost : lowered raw ≡ host_name =
-              sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
-            let ph = w.in-Some.field-0 in
-            let hparsed = some-of w.in-Some.is w.parse.ensures.value in
-            let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
-              subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
-            let hslice_nm : w.index.result.now ≡ take ph.host_len ph.canonical =
-              w.index.ensures.value ∙ ap (take ph.host_len) (sym (grind only w.deref-then-eq.ensures.value)) in
-            let hdis : (eqb (length prof.allowed_hosts) 0 || member (take ph.host_len ph.canonical) prof.allowed_hosts) ≡ false =
-              ap (λ nm. eqb (length prof.allowed_hosts) 0 || member nm prof.allowed_hosts) (sym hslice_nm)
-              ∙ sym w.host_allowed.ensures.value ∙ w.if-not-host_allowed.is in
-            let heq_hv : val ≡ hhost_ex.0 =
-              host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
-            let hhv_spec : HostValue val hhost_ex.1 canon =
-              subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
-            let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
-            elim hhost_ex.4 [
-              inl hnil ↦ absurd (grind only (ap length hnil, hdis))
-            | inr hmem ↦
-                let hmem' : member (take ph.host_len ph.canonical) prof.allowed_hosts ≡ true =
-                  ap (λ nm. member nm prof.allowed_hosts) hu.0 ∙ hmem in
-                absurd (grind only (hmem', hdis))
+  elim known.after-if-li-len-2.branch [
+    inl way ↦
+      let inp = known.args.input.now in
+      let ls = known.args.lines.now.fields in
+      let li = known.loop-li.li in
+      let line = way.element-value.value in
+      let compat = compat_of known.args.profile.now in
+      let fs1 = known.loop-li.invariant.1.0 in
+      let hget : get_elem? ls li ≡ Some line =
+        ap (λ l. get_elem? l li) (sym way.deref-line.ensures.value) ∙ way.element-value.is in
+      err-of-fail (subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym way.value-is) tt) (λ _ _ fs _ hfls _ _ _ _ _ _ _.
+        let r = check_fields-at-line compat inp ls li line fs1 fs hget known.loop-li.invariant.1.1 hfls in
+        err-of way.in_err-name.is way.split-name.ensures.value r.0 r.3)
+  | inr (inl way) ↦
+      let inp = known.args.input.now in
+      let ls = known.args.lines.now.fields in
+      let li = known.loop-li.li in
+      let line = way.element-value.value in
+      let prof = known.args.profile.now in
+      let compat = compat_of prof in
+      let fwd = prof.client_forwarding in
+      let fs1 = known.loop-li.invariant.1.0 in
+      let hget : get_elem? ls li ≡ Some line =
+        ap (λ l. get_elem? l li) (sym way.deref-line.ensures.value) ∙ way.element-value.is in
+      let r = way.in_ok-name.field-0 in
+      let hsp = ok-of way.in_ok-name.is way.split-name.ensures.value in
+      let raw = hsp.2.0 in
+      let val = slice inp r.1 r.2 in
+      let hval : way.index-value.result.now ≡ val =
+        way.index-value.ensures.value ∙ between-eq-slice inp r.1 r.2 in
+      let hfail : elim way.after-try-name-2.value [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ] =
+        elim way.after-try-name-2.branch [
+          inl w0 ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym w0.value-is) w0.fail.ensures.value
+        | inr w0 ↦
+            elim w0.after-try-name-3.branch [
+              inl w ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-None.ensures.value
+            | inr (inl w) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-host_allowed.ensures.value
+            | inr (inr (inl w)) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_field_line.ensures.value
+            | inr (inr (inr (inl w))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_header_bytes.ensures.value
+            | inr (inr (inr (inr (inl w)))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-is_some.ensures.value
+            | inr (inr (inr (inr (inr (inl w))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-chunked.ensures.value
+            | inr (inr (inr (inr (inr (inr (inl w)))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-None-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-len-max_body.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-chunked-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-is_some-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-else-eq_ignore_case.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-eq.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-not-eq_ignore_case-3.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-among.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-in-Reject.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-eq-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-eq-3.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_field_line-2.ensures.value
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))))))))))))) ↦ subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym (w0.value-is ∙ w.value-is)) w.fail-then-line_len-max_header_bytes-2.ensures.value
             ]
-        | inr (inr (inl w)) ↦
-            let hhost : lowered raw ≡ host_name =
-              sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
-            let ph = w.in-Some.field-0 in
-            let hparsed = some-of w.in-Some.is w.parse.ensures.value in
-            let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
-              subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
-            let heq_hv : val ≡ hhost_ex.0 =
-              host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
-            let hhv_spec : HostValue val hhost_ex.1 canon =
-              subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
-            let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
-            omega (hcf.0, length-host_line canon, ap length hu.1,
-                   w.len-then-eq.ensures.value, w.line_len.is,
-                   w.if-line_len-max_field_line.is, ap (λ l. l.max_field_line) w.limits.ensures.value)
-        | inr (inr (inr (inl w))) ↦
-            let hhost : lowered raw ≡ host_name =
-              sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
-            let ph = w.in-Some.field-0 in
-            let hparsed = some-of w.in-Some.is w.parse.ensures.value in
-            let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
-              subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
-            let heq_hv : val ≡ hhost_ex.0 =
-              host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
-            let hhv_spec : HostValue val hhost_ex.1 canon =
-              subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
-            let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
-            let hnot_mem : member host_name (lowered_names fs1) ≡ false =
-              elim hsing_cond [
-                inl hns ↦ absurd (grind only (hpok, ap (λ n. member n prof.singleton_fields) (sym hhost) ∙ hns))
-              | inr hnm ↦ ap (λ n. member n (lowered_names fs1)) (sym hhost) ∙ hnm
+        ] in
+      err-of-fail (subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym way.value-is) hfail) (λ _ hpok fs canon hfls href hmax hhost_ex hsing hfok hcf hstrict.
+        let sp = check_fields-at-split compat inp ls li line fs1 fs raw val hget known.loop-li.invariant.1.1 hfls hsp.2.2 in
+        elim way.after-try-name-2.branch [
+          inl w0 ↦
+            let hsing_m : member (lowered raw) prof.singleton_fields ≡ true =
+              ap (λ n. member n prof.singleton_fields) (sym hsp.2.1 ∙ sym way.deref.ensures.value)
+              ∙ sym way.is_singleton.ensures.value ∙ w0.if-is_singleton.is in
+            let hseen_m : member (lowered raw) (lowered_names fs1) ≡ true =
+              ap (member (lowered raw)) (sym known.loop-li.invariant.1.3 ∙ sym w0.deref-then-is_singleton.ensures.value)
+              ∙ ap (λ n. member n w0.deref-then-is_singleton.result.now) (sym hsp.2.1 ∙ sym w0.deref-then-is_singleton-2.ensures.value)
+              ∙ sym w0.has_seen.ensures.value ∙ w0.if-has_seen.is in
+            let hf : singletons_ok prof.singleton_fields fs ≡ false =
+              ap (singletons_ok prof.singleton_fields) sp.1
+              ∙ singletons_ok-false-dup prof.singleton_fields fs1 raw val sp.0 hsing_m hseen_m in
+            absurd (grind only (hsing, hf))
+        | inr w0 ↦
+            let hn : w0.as_slice-n.result.now ≡ lowered raw = w0.as_slice-n.ensures.value ∙ hsp.2.1 in
+            let hsing_cond : (member (lowered raw) prof.singleton_fields ≡ false)
+                           ⊎ (member (lowered raw) (lowered_names fs1) ≡ false) =
+              let hderef : way.deref.result.now ≡ lowered raw =
+                sym (grind only way.deref.ensures.value) ∙ hsp.2.1 in
+              elim w0.not-then-is_singleton.branch [
+                inl ws ↦
+                  inl (ap (λ n. member n prof.singleton_fields) (sym hderef)
+                       ∙ sym way.is_singleton.ensures.value
+                       ∙ ws.if-is_singleton.is)
+              | inr ws ↦
+                  let hd_seen : ws.deref-then-is_singleton.result.now ≡ lowered_names fs1 =
+                    sym (grind only ws.deref-then-is_singleton.ensures.value) ∙ known.loop-li.invariant.1.3 in
+                  let hd_name : ws.deref-then-is_singleton-2.result.now ≡ lowered raw =
+                    sym (grind only ws.deref-then-is_singleton-2.ensures.value) ∙ hsp.2.1 in
+                  inr (ap (λ n. member n (lowered_names fs1)) (sym hd_name)
+                       ∙ ap (member ws.deref-then-is_singleton-2.result.now) (sym hd_seen)
+                       ∙ sym ws.has_seen.ensures.value
+                       ∙ ws.if-has_seen.is)
               ] in
-            let hhv_nil : host_values fs1 ≡ [] = host_values-nil-of-not-member fs1 hnot_mem in
-            let hhost_none : known.loop-li.host ≡ None =
-              elim known.loop-li.host as (λ oh.
-                elim oh [
-                  None ↦ host_values fs1 ≡ []
-                | Some h ↦ CanonicalHost h
-                         × (ProfileOk prof
-                            → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
-                              × ((prof.allowed_hosts ≡ []) ⊎ (member name prof.allowed_hosts ≡ true)))
-                ] → oh ≡ None) [
-                None ↦ λ _. refl
-              | Some _ ↦ λ hh. absurd (grind only (sym (hh.1 hpok).2 ∙ hhv_nil))
-              ] known.loop-li.invariant.1.5 in
-            let hcb_old : known.loop-li.canonical_bytes ≡ head_bytes (map field_line_text known.loop-li.kept) =
-              known.loop-li.invariant.1.12 hpok
-              ∙ ap (λ oh. head_bytes (elim oh [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text known.loop-li.kept)) hhost_none in
-            let hmap : map field_line_text (kept_fields fwd fs)
-                     ≡ map field_line_text known.loop-li.kept ++ map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)) =
-              ap (λ l. map field_line_text (kept_fields fwd l)) sp.1
-              ∙ ap (map field_line_text) (kept-append fwd fs1 ((raw, val) ∷ sp.0))
-              ∙ map-field_line_text-append (kept_fields fwd fs1) (kept_fields fwd ((raw, val) ∷ sp.0))
-              ∙ ap (λ k. map field_line_text k ++ map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0))) (sym known.loop-li.invariant.1.8) in
-            let hhb_split : head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields fwd fs))
-                          ≡ length (field_line_text (host_name, canon)) + 2
-                            + (head_bytes (map field_line_text known.loop-li.kept)
-                               + head_bytes (map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)))) =
-              ap (λ m. length (field_line_text (host_name, canon)) + 2 + head_bytes m) hmap
-              ∙ ap (λ n. length (field_line_text (host_name, canon)) + 2 + n)
-                  (head_bytes-append (map field_line_text known.loop-li.kept) (map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)))) in
-            omega (hcf.2, hhb_split, hcb_old, known.loop-li.invariant.1.9,
-                   length-host_line canon, ap length hu.1,
-                   w.len-then-eq.ensures.value, w.line_len.is,
-                   w.if-line_len-max_header_bytes.is,
-                   ap (λ l. l.max_header_bytes) w.limits-then-eq.ensures.value)
-        | inr (inr (inr (inr (inl w)))) ↦
-            let hcl : lowered raw ≡ content_length =
-              sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
-            let hv1 : (v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ]) =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ true) → FramingState ol known.loop-li.chunked fs1 → (v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) [
-                None ↦ λ h _. absurd (grind only h)
-              | Some _ ↦ λ _ hf. (hf.1.0, hf.1.1)
-              ] (sym w.is_some.ensures.value ∙ w.if-is_some.is) known.loop-li.invariant.1.2 in
-            let hvn : values_named content_length fs ≡ hv1.0 ∷ (val ∷ values_named content_length sp.0) =
-              ap (values_named content_length) sp.1
-              ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hv1.1
-              ∙ ap (λ k. hv1.0 ∷ elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
-            href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn
-                  ∙ framing_of-two-left hv1.0 val (values_named content_length sp.0) (values_named transfer_encoding fs))
-        | inr (inr (inr (inr (inr (inl w))))) ↦
-            let hcl : lowered raw ≡ content_length =
-              sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
-            let hst : (values_named content_length fs1 ≡ []) × ((v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ])) =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol true fs1 → (values_named content_length fs1 ≡ []) × ((v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ]))) [
-                None ↦ λ _ hf. (hf.0, (hf.1.0, hf.1.1))
-              | Some _ ↦ λ h _. absurd (grind only h)
-              ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
-                (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
-            let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
-              ap (values_named content_length) sp.1
-              ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hst.0
-              ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
-            let hvn_te : values_named transfer_encoding fs ≡ hst.1.0 ∷ values_named transfer_encoding ((raw, val) ∷ sp.0) =
-              ap (values_named transfer_encoding) sp.1
-              ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hst.1.1 in
-            href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
-                  ∙ ap (framing_of (val ∷ values_named content_length sp.0)) hvn_te
-                  ∙ framing_of-both val (values_named content_length sp.0) hst.1.0 (values_named transfer_encoding ((raw, val) ∷ sp.0)))
-        | inr (inr (inr (inr (inr (inr (inl w)))))) ↦
-            let hcl : lowered raw ≡ content_length =
-              sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
-            let hcl_f : cl_ok val ≡ false =
-              ap cl_ok (sym hval) ∙ none-of w.in-None-content_length.is w.content_length.ensures.value in
-            let hcl0 : values_named content_length fs1 ≡ [] =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named content_length fs1 ≡ []) [
-                None ↦ λ _ hf. hf.0
-              | Some _ ↦ λ h _. absurd (grind only h)
-              ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
-                (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
-            let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
-              ap (values_named content_length) sp.1
-              ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hcl0
-              ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
-            href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
-                  ∙ framing_of-bad-cl val (values_named content_length sp.0) (values_named transfer_encoding fs) hcl_f)
-        | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦
-            let hcl : lowered raw ≡ content_length =
-              sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
-            let hcl_some = some-of w.in-Some-content_length.is w.content_length.ensures.value in
-            let hcl_t : cl_ok val ≡ true = ap cl_ok (sym hval) ∙ hcl_some.0 in
-            let hdec : w.in-Some-content_length.field-0 ≡ dec_from 0 val = hcl_some.1 ∙ ap (dec_from 0) hval in
-            let hgt : prof.limits.max_body < w.in-Some-content_length.field-0 =
-              omega (w.if-len-max_body.is, ap (λ l. l.max_body) w.limits-then-eq-2.ensures.value) in
-            let hcl0 : values_named content_length fs1 ≡ [] =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named content_length fs1 ≡ []) [
-                None ↦ λ _ hf. hf.0
-              | Some _ ↦ λ h _. absurd (grind only h)
-              ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
-                (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
-            let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
-              ap (values_named content_length) sp.1
-              ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hcl0
-              ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
-            let hfr_eq : framing fs ≡ framing_of (val ∷ values_named content_length sp.0) (values_named transfer_encoding fs) =
-              ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl in
-            framing_of-cl-max val (values_named content_length sp.0) (values_named transfer_encoding fs)
-              w.in-Some-content_length.field-0 prof.limits.max_body hcl_t hdec hgt
-              (λ h. href (hfr_eq ∙ h)) (λ m hm. hmax m (hfr_eq ∙ hm))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦
-            let hte : lowered raw ≡ transfer_encoding =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
-            let hv1 : (v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ]) =
-              elim known.loop-li.length as (λ ol. FramingState ol true fs1 → (v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ])) [
-                None ↦ λ hf. (hf.1.0, hf.1.1)
-              | Some _ ↦ λ hf. absurd (grind only hf.0)
-              ] (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked-then-eq.is known.loop-li.invariant.1.2) in
-            let hvn : values_named transfer_encoding fs ≡ hv1.0 ∷ (val ∷ values_named transfer_encoding sp.0) =
-              ap (values_named transfer_encoding) sp.1
-              ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hv1.1
-              ∙ ap (λ k. hv1.0 ∷ elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
-            href (ap (framing_of (values_named content_length fs)) hvn
-                  ∙ framing_of-two-right (values_named content_length fs) hv1.0 val (values_named transfer_encoding sp.0))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦
-            let hte : lowered raw ≡ transfer_encoding =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
-            let hst : ((v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) × (values_named transfer_encoding fs1 ≡ []) =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ true) → FramingState ol known.loop-li.chunked fs1 → ((v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) × (values_named transfer_encoding fs1 ≡ [])) [
-                None ↦ λ h _. absurd (grind only h)
-              | Some _ ↦ λ _ hf. ((hf.1.0, hf.1.1), hf.2)
-              ] (sym w.is_some-then-eq.ensures.value ∙ w.if-is_some-then-eq.is) known.loop-li.invariant.1.2 in
-            let hvn_cl : values_named content_length fs ≡ hst.0.0 ∷ values_named content_length ((raw, val) ∷ sp.0) =
-              ap (values_named content_length) sp.1
-              ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hst.0.1 in
-            let hvn_te : values_named transfer_encoding fs ≡ val ∷ values_named transfer_encoding sp.0 =
-              ap (values_named transfer_encoding) sp.1
-              ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hst.1
-              ∙ ap (λ k. elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
-            href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
-                  ∙ ap (framing_of (hst.0.0 ∷ values_named content_length ((raw, val) ∷ sp.0))) hvn_te
-                  ∙ framing_of-both hst.0.0 (values_named content_length ((raw, val) ∷ sp.0)) val (values_named transfer_encoding sp.0))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦
-            let hte : lowered raw ≡ transfer_encoding =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
-            let hnot_ch : same (lowered val) chunked_word ≡ false =
-              ap (λ v. same (lowered v) chunked_word) (sym hval)
-              ∙ sym w.eq_ignore_case.ensures.value ∙ w.if-not-eq_ignore_case.is in
-            let hte0 : values_named transfer_encoding fs1 ≡ [] =
-              elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named transfer_encoding fs1 ≡ []) [
-                None ↦ λ _ hf. hf.1
-              | Some _ ↦ λ h _. absurd (grind only h)
-              ] (sym w.is_some-then-eq.ensures.value ∙ w.if-is_some-then-eq.is)
-                (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked-then-eq.is known.loop-li.invariant.1.2) in
-            let hvn_te : values_named transfer_encoding fs ≡ val ∷ values_named transfer_encoding sp.0 =
-              ap (values_named transfer_encoding) sp.1
-              ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hte0
-              ∙ ap (λ k. elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
-            href (ap (framing_of (values_named content_length fs)) hvn_te
-                  ∙ framing_of-bad-te (values_named content_length fs) val (values_named transfer_encoding sp.0) hnot_ch)
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))) ↦
-            let hconn : lowered raw ≡ connection_name =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-3.ensures.value, w.if-eq-else-eq-3.is) in
-            let h1 : same (lowered val) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ []) ≡ false =
-              ap (λ v. same (lowered v) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ [])) (sym hval)
-              ∙ sym w.eq_ignore_case-then-eq.ensures.value ∙ w.if-eq_ignore_case.is in
-            let h2 : same (lowered val) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []) ≡ false =
-              ap (λ v. same (lowered v) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ [])) (sym hval)
-              ∙ sym w.eq_ignore_case-else-eq_ignore_case.ensures.value ∙ w.if-eq_ignore_case-else-eq_ignore_case.is in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false =
-              ap (λ n. field_ok fwd n val) hconn ∙ grind only (h1, h2) in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))) ↦
-            let hupg : lowered raw ≡ upgrade_name =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-4.ensures.value, w.if-eq-else-eq-4.is) in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false =
-              ap (λ n. field_ok fwd n val) hupg ∙ grind_qf in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))) ↦
-            let hexp : lowered raw ≡ expect_name =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-5.ensures.value, w.if-eq-else-eq-5.is) in
-            let h1 : same (lowered val) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ []) ≡ false =
-              ap (λ v. same (lowered v) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ [])) (sym hval)
-              ∙ sym w.eq_ignore_case-then-eq-2.ensures.value ∙ w.if-not-eq_ignore_case-then-eq.is in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false =
-              ap (λ n. field_ok fwd n val) hexp ∙ grind only h1 in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))) ↦
-            let hte_n : lowered raw ≡ te_name =
-              sym hn ∙ grind (with_lists, w.eq-else-eq-6.ensures.value, w.if-eq-else-eq-6.is) in
-            let h1 : same (lowered val) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ []) ≡ false =
-              ap (λ v. same (lowered v) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ [])) (sym hval)
-              ∙ sym w.eq_ignore_case-then-eq-3.ensures.value ∙ w.if-not-eq_ignore_case-then-eq-2.is in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false =
-              ap (λ n. field_ok fwd n val) hte_n ∙ grind only h1 in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))) ↦
-            let hov : member (lowered raw) override_names ≡ true =
-              ap (λ n. member n override_names) (sym hn) ∙ sym w.among.ensures.value ∙ w.if-among.is in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false = grind only hov in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))) ↦
-            let hfwd_m : member (lowered raw) forwarding_names ≡ true =
-              ap (λ n. member n forwarding_names) (sym hn) ∙ sym w.among-else-among.ensures.value ∙ w.if-among-else-among.is in
-            let hrej : fwd ≡ profile-ClientForwarding.Reject =
-              sym w.client_forwarding.ensures.value ∙ w.in-Reject.is in
-            let hfok_f : field_ok fwd (lowered raw) val ≡ false =
-              ap (λ f. field_ok f (lowered raw) val) hrej ∙ grind only hfwd_m in
-            let hf : fields_ok fwd fs ≡ false =
-              ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
-            absurd (grind only (hfok, hf))
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))) ↦
-            let hstr_f : member (lowered raw) stripped_names ≡ false =
-              ap (λ n. member n stripped_names) (sym hn) ∙ sym w.among-then-not-strip.ensures.value ∙ w.if-not-among.is in
-            let hst_f : (member (lowered raw) forwarding_names && strips_of fwd) ≡ false =
-              elim w.if-eq-2.branch [
-                inl w1 ↦
-                  let hhost : lowered raw ≡ host_name = sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w1.if-eq-2.is) in
-                  absurd (grind only (ap (λ n. member n stripped_names) (sym hhost) ∙ hstr_f, stripped-host))
-              | inr w1 ↦
-                  elim w1.if-eq-else-eq.branch [
-                    inl w2 ↦
-                      let hcl : lowered raw ≡ content_length = sym hn ∙ grind (with_lists, w1.eq-else-eq.ensures.value, w2.if-eq-else-eq.is) in
-                      absurd (grind only (ap (λ n. member n stripped_names) (sym hcl) ∙ hstr_f, stripped-cl))
-                  | inr w2 ↦
-                      elim w2.if-eq-else-eq-2.branch [
-                        inl w3 ↦
-                          let hte : lowered raw ≡ transfer_encoding = sym hn ∙ grind (with_lists, w2.eq-else-eq-2.ensures.value, w3.if-eq-else-eq-2.is) in
-                          absurd (grind only (ap (λ n. member n stripped_names) (sym hte) ∙ hstr_f, stripped-te))
-                      | inr w3 ↦
-                          elim w3.if-eq-else-eq-3.branch [
-                            inl w4 ↦
-                              let hconn : lowered raw ≡ connection_name = sym hn ∙ grind (with_lists, w3.eq-else-eq-3.ensures.value, w4.if-eq-else-eq-3.is) in
-                              absurd (grind only (ap (λ n. member n stripped_names) (sym hconn) ∙ hstr_f, stripped-connection))
-                          | inr w4 ↦
-                              elim w4.if-eq-else-eq-5.branch [
-                                inl w5 ↦
-                                  let hexp : lowered raw ≡ expect_name = sym hn ∙ grind (with_lists, w4.eq-else-eq-5.ensures.value, w5.if-eq-else-eq-5.is) in
-                                  grind (hexp, forwarding-expect)
-                              | inr w5 ↦
-                                  elim w5.if-eq-else-eq-6.branch [
-                                    inl w6 ↦
-                                      let hte_n : lowered raw ≡ te_name = sym hn ∙ grind (with_lists, w5.eq-else-eq-6.ensures.value, w6.if-eq-else-eq-6.is) in
-                                      absurd (grind only (ap (λ n. member n stripped_names) (sym hte_n) ∙ hstr_f, stripped-te_name))
-                                  | inr w6 ↦
-                                      elim w6.if-among-else-among.branch [
-                                        inl w7 ↦
-                                          elim w7.match-client_forwarding.branch [
-                                            inl w8 ↦
-                                              let ht : w.if-eq-2.strip ≡ true =
-                                                w1.strip-is ∙ w2.strip-is ∙ w3.strip-is ∙ w4.strip-is ∙ w5.strip-is ∙ w6.strip-is ∙ w7.strip-is ∙ w8.strip-is in
-                                              absurd (grind only (ht, w.if-not-strip.is))
-                                          | inr w8 ↦
-                                              let hpr : fwd ≡ profile-ClientForwarding.Preserve =
-                                                sym w7.client_forwarding.ensures.value ∙ w8.in-Preserve.is in
-                                              grind (ap strips_of hpr)
+            elim w0.after-try-name-3.branch [
+              inl w ↦
+                let hhost : lowered raw ≡ host_name =
+                  sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
+                let hnone = none-of w.in-None.is w.parse.ensures.value in
+                let heq_hv : val ≡ hhost_ex.0 =
+                  host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
+                hnone hhost_ex.1 canon (subst (λ v. HostValue v hhost_ex.1 canon) (sym (hval ∙ heq_hv)) hhost_ex.3)
+            | inr (inl w) ↦
+                let hhost : lowered raw ≡ host_name =
+                  sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
+                let ph = w.in-Some.field-0 in
+                let hparsed = some-of w.in-Some.is w.parse.ensures.value in
+                let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
+                  subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
+                let hslice_nm : w.index.result.now ≡ take ph.host_len ph.canonical =
+                  w.index.ensures.value ∙ ap (take ph.host_len) (sym (grind only w.deref-then-eq.ensures.value)) in
+                let hdis : (eqb (length prof.allowed_hosts) 0 || member (take ph.host_len ph.canonical) prof.allowed_hosts) ≡ false =
+                  ap (λ nm. eqb (length prof.allowed_hosts) 0 || member nm prof.allowed_hosts) (sym hslice_nm)
+                  ∙ sym w.host_allowed.ensures.value ∙ w.if-not-host_allowed.is in
+                let heq_hv : val ≡ hhost_ex.0 =
+                  host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
+                let hhv_spec : HostValue val hhost_ex.1 canon =
+                  subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
+                let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
+                elim hhost_ex.4 [
+                  inl hnil ↦ absurd (grind only (ap length hnil, hdis))
+                | inr hmem ↦
+                    let hmem' : member (take ph.host_len ph.canonical) prof.allowed_hosts ≡ true =
+                      ap (λ nm. member nm prof.allowed_hosts) hu.0 ∙ hmem in
+                    absurd (grind only (hmem', hdis))
+                ]
+            | inr (inr (inl w)) ↦
+                let hhost : lowered raw ≡ host_name =
+                  sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
+                let ph = w.in-Some.field-0 in
+                let hparsed = some-of w.in-Some.is w.parse.ensures.value in
+                let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
+                  subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
+                let heq_hv : val ≡ hhost_ex.0 =
+                  host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
+                let hhv_spec : HostValue val hhost_ex.1 canon =
+                  subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
+                let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
+                omega (hcf.0, length-host_line canon, ap length hu.1,
+                       w.len-then-eq.ensures.value, w.line_len.is,
+                       w.if-line_len-max_field_line.is, ap (λ l. l.max_field_line) w.limits.ensures.value)
+            | inr (inr (inr (inl w))) ↦
+                let hhost : lowered raw ≡ host_name =
+                  sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w.if-eq-2.is) in
+                let ph = w.in-Some.field-0 in
+                let hparsed = some-of w.in-Some.is w.parse.ensures.value in
+                let hhv_val : HostValue val (take ph.host_len ph.canonical) ph.canonical =
+                  subst (λ v. HostValue v (take ph.host_len ph.canonical) ph.canonical) hval hparsed.2 in
+                let heq_hv : val ≡ hhost_ex.0 =
+                  host_values-hit-eq fs1 sp.0 raw val hhost_ex.0 hhost (ap host_values (sym sp.1) ∙ hhost_ex.2) in
+                let hhv_spec : HostValue val hhost_ex.1 canon =
+                  subst (λ v. HostValue v hhost_ex.1 canon) (sym heq_hv) hhost_ex.3 in
+                let hu = HostValue-unique val (take ph.host_len ph.canonical) ph.canonical hhost_ex.1 canon hhv_val hhv_spec in
+                let hnot_mem : member host_name (lowered_names fs1) ≡ false =
+                  elim hsing_cond [
+                    inl hns ↦ absurd (grind only (hpok, ap (λ n. member n prof.singleton_fields) (sym hhost) ∙ hns))
+                  | inr hnm ↦ ap (λ n. member n (lowered_names fs1)) (sym hhost) ∙ hnm
+                  ] in
+                let hhv_nil : host_values fs1 ≡ [] = host_values-nil-of-not-member fs1 hnot_mem in
+                let hhost_none : known.loop-li.host ≡ None =
+                  elim known.loop-li.host as (λ oh.
+                    elim oh [
+                      None ↦ host_values fs1 ≡ []
+                    | Some h ↦ CanonicalHost h
+                             × (ProfileOk prof
+                                → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
+                                  × ((prof.allowed_hosts ≡ []) ⊎ (member name prof.allowed_hosts ≡ true)))
+                    ] → oh ≡ None) [
+                    None ↦ λ _. refl
+                  | Some _ ↦ λ hh. absurd (grind only (sym (hh.1 hpok).2 ∙ hhv_nil))
+                  ] known.loop-li.invariant.1.5 in
+                let hcb_old : known.loop-li.canonical_bytes ≡ head_bytes (map field_line_text known.loop-li.kept) =
+                  known.loop-li.invariant.1.12 hpok
+                  ∙ ap (λ oh. head_bytes (elim oh [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text known.loop-li.kept)) hhost_none in
+                let hmap : map field_line_text (kept_fields fwd fs)
+                         ≡ map field_line_text known.loop-li.kept ++ map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)) =
+                  ap (λ l. map field_line_text (kept_fields fwd l)) sp.1
+                  ∙ ap (map field_line_text) (kept-append fwd fs1 ((raw, val) ∷ sp.0))
+                  ∙ map-field_line_text-append (kept_fields fwd fs1) (kept_fields fwd ((raw, val) ∷ sp.0))
+                  ∙ ap (λ k. map field_line_text k ++ map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0))) (sym known.loop-li.invariant.1.8) in
+                let hhb_split : head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields fwd fs))
+                              ≡ length (field_line_text (host_name, canon)) + 2
+                                + (head_bytes (map field_line_text known.loop-li.kept)
+                                   + head_bytes (map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)))) =
+                  ap (λ m. length (field_line_text (host_name, canon)) + 2 + head_bytes m) hmap
+                  ∙ ap (λ n. length (field_line_text (host_name, canon)) + 2 + n)
+                      (head_bytes-append (map field_line_text known.loop-li.kept) (map field_line_text (kept_fields fwd ((raw, val) ∷ sp.0)))) in
+                omega (hcf.2, hhb_split, hcb_old, known.loop-li.invariant.1.9,
+                       length-host_line canon, ap length hu.1,
+                       w.len-then-eq.ensures.value, w.line_len.is,
+                       w.if-line_len-max_header_bytes.is,
+                       ap (λ l. l.max_header_bytes) w.limits-then-eq.ensures.value)
+            | inr (inr (inr (inr (inl w)))) ↦
+                let hcl : lowered raw ≡ content_length =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
+                let hv1 : (v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ]) =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ true) → FramingState ol known.loop-li.chunked fs1 → (v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) [
+                    None ↦ λ h _. absurd (grind only h)
+                  | Some _ ↦ λ _ hf. (hf.1.0, hf.1.1)
+                  ] (sym w.is_some.ensures.value ∙ w.if-is_some.is) known.loop-li.invariant.1.2 in
+                let hvn : values_named content_length fs ≡ hv1.0 ∷ (val ∷ values_named content_length sp.0) =
+                  ap (values_named content_length) sp.1
+                  ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hv1.1
+                  ∙ ap (λ k. hv1.0 ∷ elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
+                href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn
+                      ∙ framing_of-two-left hv1.0 val (values_named content_length sp.0) (values_named transfer_encoding fs))
+            | inr (inr (inr (inr (inr (inl w))))) ↦
+                let hcl : lowered raw ≡ content_length =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
+                let hst : (values_named content_length fs1 ≡ []) × ((v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ])) =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol true fs1 → (values_named content_length fs1 ≡ []) × ((v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ]))) [
+                    None ↦ λ _ hf. (hf.0, (hf.1.0, hf.1.1))
+                  | Some _ ↦ λ h _. absurd (grind only h)
+                  ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
+                    (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
+                let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
+                  ap (values_named content_length) sp.1
+                  ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hst.0
+                  ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
+                let hvn_te : values_named transfer_encoding fs ≡ hst.1.0 ∷ values_named transfer_encoding ((raw, val) ∷ sp.0) =
+                  ap (values_named transfer_encoding) sp.1
+                  ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hst.1.1 in
+                href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
+                      ∙ ap (framing_of (val ∷ values_named content_length sp.0)) hvn_te
+                      ∙ framing_of-both val (values_named content_length sp.0) hst.1.0 (values_named transfer_encoding ((raw, val) ∷ sp.0)))
+            | inr (inr (inr (inr (inr (inr (inl w)))))) ↦
+                let hcl : lowered raw ≡ content_length =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
+                let hcl_f : cl_ok val ≡ false =
+                  ap cl_ok (sym hval) ∙ none-of w.in-None-content_length.is w.content_length.ensures.value in
+                let hcl0 : values_named content_length fs1 ≡ [] =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named content_length fs1 ≡ []) [
+                    None ↦ λ _ hf. hf.0
+                  | Some _ ↦ λ h _. absurd (grind only h)
+                  ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
+                    (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
+                let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
+                  ap (values_named content_length) sp.1
+                  ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hcl0
+                  ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
+                href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
+                      ∙ framing_of-bad-cl val (values_named content_length sp.0) (values_named transfer_encoding fs) hcl_f)
+            | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦
+                let hcl : lowered raw ≡ content_length =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq.ensures.value, w.if-eq-else-eq.is) in
+                let hcl_some = some-of w.in-Some-content_length.is w.content_length.ensures.value in
+                let hcl_t : cl_ok val ≡ true = ap cl_ok (sym hval) ∙ hcl_some.0 in
+                let hdec : w.in-Some-content_length.field-0 ≡ dec_from 0 val = hcl_some.1 ∙ ap (dec_from 0) hval in
+                let hgt : prof.limits.max_body < w.in-Some-content_length.field-0 =
+                  omega (w.if-len-max_body.is, ap (λ l. l.max_body) w.limits-then-eq-2.ensures.value) in
+                let hcl0 : values_named content_length fs1 ≡ [] =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named content_length fs1 ≡ []) [
+                    None ↦ λ _ hf. hf.0
+                  | Some _ ↦ λ h _. absurd (grind only h)
+                  ] (sym w.is_some.ensures.value ∙ w.if-is_some.is)
+                    (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked.is known.loop-li.invariant.1.2) in
+                let hvn_cl : values_named content_length fs ≡ val ∷ values_named content_length sp.0 =
+                  ap (values_named content_length) sp.1
+                  ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hcl0
+                  ∙ ap (λ k. elim (same k content_length) [ true ↦ val ∷ values_named content_length sp.0 | false ↦ values_named content_length sp.0 ]) hcl in
+                let hfr_eq : framing fs ≡ framing_of (val ∷ values_named content_length sp.0) (values_named transfer_encoding fs) =
+                  ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl in
+                framing_of-cl-max val (values_named content_length sp.0) (values_named transfer_encoding fs)
+                  w.in-Some-content_length.field-0 prof.limits.max_body hcl_t hdec hgt
+                  (λ h. href (hfr_eq ∙ h)) (λ m hm. hmax m (hfr_eq ∙ hm))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦
+                let hte : lowered raw ≡ transfer_encoding =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
+                let hv1 : (v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ]) =
+                  elim known.loop-li.length as (λ ol. FramingState ol true fs1 → (v1 : List ℕ) × (values_named transfer_encoding fs1 ≡ [ v1 ])) [
+                    None ↦ λ hf. (hf.1.0, hf.1.1)
+                  | Some _ ↦ λ hf. absurd (grind only hf.0)
+                  ] (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked-then-eq.is known.loop-li.invariant.1.2) in
+                let hvn : values_named transfer_encoding fs ≡ hv1.0 ∷ (val ∷ values_named transfer_encoding sp.0) =
+                  ap (values_named transfer_encoding) sp.1
+                  ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hv1.1
+                  ∙ ap (λ k. hv1.0 ∷ elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
+                href (ap (framing_of (values_named content_length fs)) hvn
+                      ∙ framing_of-two-right (values_named content_length fs) hv1.0 val (values_named transfer_encoding sp.0))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦
+                let hte : lowered raw ≡ transfer_encoding =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
+                let hst : ((v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) × (values_named transfer_encoding fs1 ≡ []) =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ true) → FramingState ol known.loop-li.chunked fs1 → ((v1 : List ℕ) × (values_named content_length fs1 ≡ [ v1 ])) × (values_named transfer_encoding fs1 ≡ [])) [
+                    None ↦ λ h _. absurd (grind only h)
+                  | Some _ ↦ λ _ hf. ((hf.1.0, hf.1.1), hf.2)
+                  ] (sym w.is_some-then-eq.ensures.value ∙ w.if-is_some-then-eq.is) known.loop-li.invariant.1.2 in
+                let hvn_cl : values_named content_length fs ≡ hst.0.0 ∷ values_named content_length ((raw, val) ∷ sp.0) =
+                  ap (values_named content_length) sp.1
+                  ∙ values_named-append content_length fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named content_length ((raw, val) ∷ sp.0)) hst.0.1 in
+                let hvn_te : values_named transfer_encoding fs ≡ val ∷ values_named transfer_encoding sp.0 =
+                  ap (values_named transfer_encoding) sp.1
+                  ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hst.1
+                  ∙ ap (λ k. elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
+                href (ap (λ l. framing_of l (values_named transfer_encoding fs)) hvn_cl
+                      ∙ ap (framing_of (hst.0.0 ∷ values_named content_length ((raw, val) ∷ sp.0))) hvn_te
+                      ∙ framing_of-both hst.0.0 (values_named content_length ((raw, val) ∷ sp.0)) val (values_named transfer_encoding sp.0))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦
+                let hte : lowered raw ≡ transfer_encoding =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-2.ensures.value, w.if-eq-else-eq-2.is) in
+                let hnot_ch : same (lowered val) chunked_word ≡ false =
+                  ap (λ v. same (lowered v) chunked_word) (sym hval)
+                  ∙ sym w.eq_ignore_case.ensures.value ∙ w.if-not-eq_ignore_case.is in
+                let hte0 : values_named transfer_encoding fs1 ≡ [] =
+                  elim known.loop-li.length as (λ ol. (elim ol [ Some _ ↦ true | None ↦ false ] ≡ false) → FramingState ol false fs1 → values_named transfer_encoding fs1 ≡ []) [
+                    None ↦ λ _ hf. hf.1
+                  | Some _ ↦ λ h _. absurd (grind only h)
+                  ] (sym w.is_some-then-eq.ensures.value ∙ w.if-is_some-then-eq.is)
+                    (subst (λ c. FramingState known.loop-li.length c fs1) w.if-chunked-then-eq.is known.loop-li.invariant.1.2) in
+                let hvn_te : values_named transfer_encoding fs ≡ val ∷ values_named transfer_encoding sp.0 =
+                  ap (values_named transfer_encoding) sp.1
+                  ∙ values_named-append transfer_encoding fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ l. l ++ values_named transfer_encoding ((raw, val) ∷ sp.0)) hte0
+                  ∙ ap (λ k. elim (same k transfer_encoding) [ true ↦ val ∷ values_named transfer_encoding sp.0 | false ↦ values_named transfer_encoding sp.0 ]) hte in
+                href (ap (framing_of (values_named content_length fs)) hvn_te
+                      ∙ framing_of-bad-te (values_named content_length fs) val (values_named transfer_encoding sp.0) hnot_ch)
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))) ↦
+                let hconn : lowered raw ≡ connection_name =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-3.ensures.value, w.if-eq-else-eq-3.is) in
+                let h1 : same (lowered val) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ []) ≡ false =
+                  ap (λ v. same (lowered v) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ [])) (sym hval)
+                  ∙ sym w.eq_ignore_case-then-eq.ensures.value ∙ w.if-eq_ignore_case.is in
+                let h2 : same (lowered val) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []) ≡ false =
+                  ap (λ v. same (lowered v) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ [])) (sym hval)
+                  ∙ sym w.eq_ignore_case-else-eq_ignore_case.ensures.value ∙ w.if-eq_ignore_case-else-eq_ignore_case.is in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false =
+                  ap (λ n. field_ok fwd n val) hconn ∙ grind only (h1, h2) in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))) ↦
+                let hupg : lowered raw ≡ upgrade_name =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-4.ensures.value, w.if-eq-else-eq-4.is) in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false =
+                  ap (λ n. field_ok fwd n val) hupg ∙ grind_qf in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))) ↦
+                let hexp : lowered raw ≡ expect_name =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-5.ensures.value, w.if-eq-else-eq-5.is) in
+                let h1 : same (lowered val) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ []) ≡ false =
+                  ap (λ v. same (lowered v) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ [])) (sym hval)
+                  ∙ sym w.eq_ignore_case-then-eq-2.ensures.value ∙ w.if-not-eq_ignore_case-then-eq.is in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false =
+                  ap (λ n. field_ok fwd n val) hexp ∙ grind only h1 in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))) ↦
+                let hte_n : lowered raw ≡ te_name =
+                  sym hn ∙ grind (with_lists, w.eq-else-eq-6.ensures.value, w.if-eq-else-eq-6.is) in
+                let h1 : same (lowered val) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ []) ≡ false =
+                  ap (λ v. same (lowered v) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ [])) (sym hval)
+                  ∙ sym w.eq_ignore_case-then-eq-3.ensures.value ∙ w.if-not-eq_ignore_case-then-eq-2.is in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false =
+                  ap (λ n. field_ok fwd n val) hte_n ∙ grind only h1 in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))) ↦
+                let hov : member (lowered raw) override_names ≡ true =
+                  ap (λ n. member n override_names) (sym hn) ∙ sym w.among.ensures.value ∙ w.if-among.is in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false = grind only hov in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))) ↦
+                let hfwd_m : member (lowered raw) forwarding_names ≡ true =
+                  ap (λ n. member n forwarding_names) (sym hn) ∙ sym w.among-else-among.ensures.value ∙ w.if-among-else-among.is in
+                let hrej : fwd ≡ profile-ClientForwarding.Reject =
+                  sym w.client_forwarding.ensures.value ∙ w.in-Reject.is in
+                let hfok_f : field_ok fwd (lowered raw) val ≡ false =
+                  ap (λ f. field_ok f (lowered raw) val) hrej ∙ grind only hfwd_m in
+                let hf : fields_ok fwd fs ≡ false =
+                  ap (fields_ok fwd) sp.1 ∙ fields_ok-false-of-elem fwd fs1 raw val sp.0 hfok_f in
+                absurd (grind only (hfok, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))) ↦
+                let bl = bodyless known.args.method.now in
+                let hc : compat ≡ false = sym w.is_compat.ensures.value ∙ w.if-not-is_compat.is in
+                let hexp : lowered raw ≡ expect_field =
+                  sym hn ∙ grind (with_lists, w.eq-then-not-is_compat.ensures.value, w.if-eq-then-not-is_compat.is) in
+                let hsf : (compat || strict_field_ok bl (lowered raw)) ≡ false = grind only (hc, hexp) in
+                let hf : strict_ok compat bl fs ≡ false =
+                  ap (strict_ok compat bl) sp.1 ∙ strict_ok-false-of-elem compat bl fs1 raw val sp.0 hsf in
+                absurd (grind only (hstrict, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))) ↦
+                let bl = bodyless known.args.method.now in
+                let hc : compat ≡ false = sym w.is_compat.ensures.value ∙ w.if-not-is_compat.is in
+                let hbl : bl ≡ true = sym w.no_body_method.ensures.value ∙ w.if-no_body_method.is in
+                let hfr : (same (lowered raw) content_length || same (lowered raw) transfer_encoding) ≡ true =
+                  elim w.after-if-eq.branch [
+                    inl w1 ↦
+                      let h : lowered raw ≡ content_length =
+                        sym hn ∙ grind (with_lists, w.eq-then-no_body_method.ensures.value, w1.if-eq-then-no_body_method.is) in
+                      grind only (same-of-eq (lowered raw) content_length h)
+                  | inr w1 ↦
+                      let h : lowered raw ≡ transfer_encoding =
+                        sym hn ∙ grind (with_lists, w1.eq-else-eq-7.ensures.value, w1.if-eq-else-eq-7.is) in
+                      grind only (same-of-eq (lowered raw) transfer_encoding h)
+                  ] in
+                let hsf : (compat || strict_field_ok bl (lowered raw)) ≡ false = grind only (hc, hbl, hfr) in
+                let hf : strict_ok compat bl fs ≡ false =
+                  ap (strict_ok compat bl) sp.1 ∙ strict_ok-false-of-elem compat bl fs1 raw val sp.0 hsf in
+                absurd (grind only (hstrict, hf))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))) ↦
+                let hstr_f : member (lowered raw) stripped_names ≡ false =
+                  ap (λ n. member n stripped_names) (sym hn) ∙ sym w.among-then-not-strip.ensures.value ∙ w.if-not-among.is in
+                let hst_f : (member (lowered raw) forwarding_names && strips_of fwd) ≡ false =
+                  elim w.if-eq-2.branch [
+                    inl w1 ↦
+                      let hhost : lowered raw ≡ host_name = sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w1.if-eq-2.is) in
+                      absurd (grind only (ap (λ n. member n stripped_names) (sym hhost) ∙ hstr_f, stripped-host))
+                  | inr w1 ↦
+                      elim w1.if-eq-else-eq.branch [
+                        inl w2 ↦
+                          let hcl : lowered raw ≡ content_length = sym hn ∙ grind (with_lists, w1.eq-else-eq.ensures.value, w2.if-eq-else-eq.is) in
+                          absurd (grind only (ap (λ n. member n stripped_names) (sym hcl) ∙ hstr_f, stripped-cl))
+                      | inr w2 ↦
+                          elim w2.if-eq-else-eq-2.branch [
+                            inl w3 ↦
+                              let hte : lowered raw ≡ transfer_encoding = sym hn ∙ grind (with_lists, w2.eq-else-eq-2.ensures.value, w3.if-eq-else-eq-2.is) in
+                              absurd (grind only (ap (λ n. member n stripped_names) (sym hte) ∙ hstr_f, stripped-te))
+                          | inr w3 ↦
+                              elim w3.if-eq-else-eq-3.branch [
+                                inl w4 ↦
+                                  let hconn : lowered raw ≡ connection_name = sym hn ∙ grind (with_lists, w3.eq-else-eq-3.ensures.value, w4.if-eq-else-eq-3.is) in
+                                  absurd (grind only (ap (λ n. member n stripped_names) (sym hconn) ∙ hstr_f, stripped-connection))
+                              | inr w4 ↦
+                                  elim w4.if-eq-else-eq-5.branch [
+                                    inl w5 ↦
+                                      let hexp : lowered raw ≡ expect_name = sym hn ∙ grind (with_lists, w4.eq-else-eq-5.ensures.value, w5.if-eq-else-eq-5.is) in
+                                      grind (hexp, forwarding-expect)
+                                  | inr w5 ↦
+                                      elim w5.if-eq-else-eq-6.branch [
+                                        inl w6 ↦
+                                          let hte_n : lowered raw ≡ te_name = sym hn ∙ grind (with_lists, w5.eq-else-eq-6.ensures.value, w6.if-eq-else-eq-6.is) in
+                                          absurd (grind only (ap (λ n. member n stripped_names) (sym hte_n) ∙ hstr_f, stripped-te_name))
+                                      | inr w6 ↦
+                                          elim w6.if-among-else-among.branch [
+                                            inl w7 ↦
+                                              elim w7.match-client_forwarding.branch [
+                                                inl w8 ↦
+                                                  let ht : w.if-eq-2.strip ≡ true =
+                                                    w1.strip-is ∙ w2.strip-is ∙ w3.strip-is ∙ w4.strip-is ∙ w5.strip-is ∙ w6.strip-is ∙ w7.strip-is ∙ w8.strip-is in
+                                                  absurd (grind only (ht, w.if-not-strip.is))
+                                              | inr w8 ↦
+                                                  let hpr : fwd ≡ profile-ClientForwarding.Preserve =
+                                                    sym w7.client_forwarding.ensures.value ∙ w8.in-Preserve.is in
+                                                  grind (ap strips_of hpr)
+                                              ]
+                                          | inr w7 ↦
+                                              let hnf : member (lowered raw) forwarding_names ≡ false =
+                                                ap (λ n. member n forwarding_names) (sym hn) ∙ sym w6.among-else-among.ensures.value ∙ w7.if-among-else-among.is in
+                                              grind only hnf
                                           ]
-                                      | inr w7 ↦
-                                          let hnf : member (lowered raw) forwarding_names ≡ false =
-                                            ap (λ n. member n forwarding_names) (sym hn) ∙ sym w6.among-else-among.ensures.value ∙ w7.if-among-else-among.is in
-                                          grind only hnf
                                       ]
                                   ]
                               ]
                           ]
                       ]
-                  ]
-              ] in
-            let hkept_cons : kept_fields fwd ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields fwd sp.0 =
-              elim fwd as (λ f. (member (lowered raw) forwarding_names && strips_of f) ≡ false
-                             → kept_fields f ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields f sp.0) [
-                profile-ClientForwarding.Strip ↦ λ h. grind only (hstr_f, h)
-              | profile-ClientForwarding.Reject ↦ λ h. grind only (hstr_f, h)
-              | profile-ClientForwarding.Preserve ↦ λ h. grind only (hstr_f, h)
-              ] hst_f in
-            let hkept_fs : kept_fields fwd fs ≡ kept_fields fwd fs1 ++ ((lowered raw, val) ∷ kept_fields fwd sp.0) =
-              ap (kept_fields fwd) sp.1 ∙ kept-append fwd fs1 ((raw, val) ∷ sp.0)
-              ∙ ap (λ t. kept_fields fwd fs1 ++ t) hkept_cons in
-            let hget_mid : get_elem? (kept_fields fwd fs) (length (kept_fields fwd fs1)) ≡ Some (lowered raw, val) =
-              ap (λ k. get_elem? k (length (kept_fields fwd fs1))) hkept_fs
-              ∙ get_elem?-append-mid (kept_fields fwd fs1) (lowered raw, val) (kept_fields fwd sp.0) in
-            let hle_p : length (field_line_text (lowered raw, val)) ≤ prof.limits.max_field_line =
-              subst (λ o. elim o [ None ↦ ⊤ | Some p ↦ length (field_line_text p) ≤ prof.limits.max_field_line ])
-                hget_mid (hcf.1 (length (kept_fields fwd fs1))) in
-            let hlen_eq : length (field_line_text (lowered raw, val)) ≡ w.line_len.result =
-              omega (length-field_line_text (lowered raw) val, ap length (sym hsp.2.1), ap length (sym hval),
-                     w.len-then-not-among.ensures.value, w.len-then-not-among-2.ensures.value, w.line_len.is) in
-            omega (hle_p, hlen_eq, w.if-line_len-max_field_line-then-not-among.is,
-                   ap (λ l. l.max_field_line) w.limits-then-not-among.ensures.value)
-        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))))))))))) ↦
-            let hstr_f : member (lowered raw) stripped_names ≡ false =
-              ap (λ n. member n stripped_names) (sym hn) ∙ sym w.among-then-not-strip.ensures.value ∙ w.if-not-among.is in
-            let hbr : (w.if-eq-2.canonical_bytes ≡ known.loop-li.canonical_bytes)
-                    × ((member (lowered raw) forwarding_names && strips_of fwd) ≡ false) =
-              elim w.if-eq-2.branch [
-                inl w1 ↦
-                  let hhost : lowered raw ≡ host_name = sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w1.if-eq-2.is) in
-                  absurd (grind only (ap (λ n. member n stripped_names) (sym hhost) ∙ hstr_f, stripped-host))
-              | inr w1 ↦
-                  let hst_f : (member (lowered raw) forwarding_names && strips_of fwd) ≡ false =
-                    elim w1.if-eq-else-eq.branch [
-                      inl w2 ↦
-                        let hcl : lowered raw ≡ content_length = sym hn ∙ grind (with_lists, w1.eq-else-eq.ensures.value, w2.if-eq-else-eq.is) in
-                        absurd (grind only (ap (λ n. member n stripped_names) (sym hcl) ∙ hstr_f, stripped-cl))
-                    | inr w2 ↦
-                        elim w2.if-eq-else-eq-2.branch [
-                          inl w3 ↦
-                            let hte : lowered raw ≡ transfer_encoding = sym hn ∙ grind (with_lists, w2.eq-else-eq-2.ensures.value, w3.if-eq-else-eq-2.is) in
-                            absurd (grind only (ap (λ n. member n stripped_names) (sym hte) ∙ hstr_f, stripped-te))
-                        | inr w3 ↦
-                            elim w3.if-eq-else-eq-3.branch [
-                              inl w4 ↦
-                                let hconn : lowered raw ≡ connection_name = sym hn ∙ grind (with_lists, w3.eq-else-eq-3.ensures.value, w4.if-eq-else-eq-3.is) in
-                                absurd (grind only (ap (λ n. member n stripped_names) (sym hconn) ∙ hstr_f, stripped-connection))
-                            | inr w4 ↦
-                                elim w4.if-eq-else-eq-5.branch [
-                                  inl w5 ↦
-                                    let hexp : lowered raw ≡ expect_name = sym hn ∙ grind (with_lists, w4.eq-else-eq-5.ensures.value, w5.if-eq-else-eq-5.is) in
-                                    grind (hexp, forwarding-expect)
-                                | inr w5 ↦
-                                    elim w5.if-eq-else-eq-6.branch [
-                                      inl w6 ↦
-                                        let hte_n : lowered raw ≡ te_name = sym hn ∙ grind (with_lists, w5.eq-else-eq-6.ensures.value, w6.if-eq-else-eq-6.is) in
-                                        absurd (grind only (ap (λ n. member n stripped_names) (sym hte_n) ∙ hstr_f, stripped-te_name))
-                                    | inr w6 ↦
-                                        elim w6.if-among-else-among.branch [
-                                          inl w7 ↦
-                                            elim w7.match-client_forwarding.branch [
-                                              inl w8 ↦
-                                                let ht : w.if-eq-2.strip ≡ true =
-                                                  w1.strip-is ∙ w2.strip-is ∙ w3.strip-is ∙ w4.strip-is ∙ w5.strip-is ∙ w6.strip-is ∙ w7.strip-is ∙ w8.strip-is in
-                                                absurd (grind only (ht, w.if-not-strip.is))
-                                            | inr w8 ↦
-                                                let hpr : fwd ≡ profile-ClientForwarding.Preserve =
-                                                  sym w7.client_forwarding.ensures.value ∙ w8.in-Preserve.is in
-                                                grind (ap strips_of hpr)
+                  ] in
+                let hkept_cons : kept_fields fwd ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields fwd sp.0 =
+                  elim fwd as (λ f. (member (lowered raw) forwarding_names && strips_of f) ≡ false
+                                 → kept_fields f ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields f sp.0) [
+                    profile-ClientForwarding.Strip ↦ λ h. grind only (hstr_f, h)
+                  | profile-ClientForwarding.Reject ↦ λ h. grind only (hstr_f, h)
+                  | profile-ClientForwarding.Preserve ↦ λ h. grind only (hstr_f, h)
+                  ] hst_f in
+                let hkept_fs : kept_fields fwd fs ≡ kept_fields fwd fs1 ++ ((lowered raw, val) ∷ kept_fields fwd sp.0) =
+                  ap (kept_fields fwd) sp.1 ∙ kept-append fwd fs1 ((raw, val) ∷ sp.0)
+                  ∙ ap (λ t. kept_fields fwd fs1 ++ t) hkept_cons in
+                let hget_mid : get_elem? (kept_fields fwd fs) (length (kept_fields fwd fs1)) ≡ Some (lowered raw, val) =
+                  ap (λ k. get_elem? k (length (kept_fields fwd fs1))) hkept_fs
+                  ∙ get_elem?-append-mid (kept_fields fwd fs1) (lowered raw, val) (kept_fields fwd sp.0) in
+                let hle_p : length (field_line_text (lowered raw, val)) ≤ prof.limits.max_field_line =
+                  subst (λ o. elim o [ None ↦ ⊤ | Some p ↦ length (field_line_text p) ≤ prof.limits.max_field_line ])
+                    hget_mid (hcf.1 (length (kept_fields fwd fs1))) in
+                let hlen_eq : length (field_line_text (lowered raw, val)) ≡ w.line_len.result =
+                  omega (length-field_line_text (lowered raw) val, ap length (sym hsp.2.1), ap length (sym hval),
+                         w.len-then-not-among.ensures.value, w.len-then-not-among-2.ensures.value, w.line_len.is) in
+                omega (hle_p, hlen_eq, w.if-line_len-max_field_line-then-not-among.is,
+                       ap (λ l. l.max_field_line) w.limits-then-not-among.ensures.value)
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))))))))))))) ↦
+                let hstr_f : member (lowered raw) stripped_names ≡ false =
+                  ap (λ n. member n stripped_names) (sym hn) ∙ sym w.among-then-not-strip.ensures.value ∙ w.if-not-among.is in
+                let hbr : (w.if-eq-2.canonical_bytes ≡ known.loop-li.canonical_bytes)
+                        × ((member (lowered raw) forwarding_names && strips_of fwd) ≡ false) =
+                  elim w.if-eq-2.branch [
+                    inl w1 ↦
+                      let hhost : lowered raw ≡ host_name = sym hn ∙ grind (with_lists, w0.eq-2.ensures.value, w1.if-eq-2.is) in
+                      absurd (grind only (ap (λ n. member n stripped_names) (sym hhost) ∙ hstr_f, stripped-host))
+                  | inr w1 ↦
+                      let hst_f : (member (lowered raw) forwarding_names && strips_of fwd) ≡ false =
+                        elim w1.if-eq-else-eq.branch [
+                          inl w2 ↦
+                            let hcl : lowered raw ≡ content_length = sym hn ∙ grind (with_lists, w1.eq-else-eq.ensures.value, w2.if-eq-else-eq.is) in
+                            absurd (grind only (ap (λ n. member n stripped_names) (sym hcl) ∙ hstr_f, stripped-cl))
+                        | inr w2 ↦
+                            elim w2.if-eq-else-eq-2.branch [
+                              inl w3 ↦
+                                let hte : lowered raw ≡ transfer_encoding = sym hn ∙ grind (with_lists, w2.eq-else-eq-2.ensures.value, w3.if-eq-else-eq-2.is) in
+                                absurd (grind only (ap (λ n. member n stripped_names) (sym hte) ∙ hstr_f, stripped-te))
+                            | inr w3 ↦
+                                elim w3.if-eq-else-eq-3.branch [
+                                  inl w4 ↦
+                                    let hconn : lowered raw ≡ connection_name = sym hn ∙ grind (with_lists, w3.eq-else-eq-3.ensures.value, w4.if-eq-else-eq-3.is) in
+                                    absurd (grind only (ap (λ n. member n stripped_names) (sym hconn) ∙ hstr_f, stripped-connection))
+                                | inr w4 ↦
+                                    elim w4.if-eq-else-eq-5.branch [
+                                      inl w5 ↦
+                                        let hexp : lowered raw ≡ expect_name = sym hn ∙ grind (with_lists, w4.eq-else-eq-5.ensures.value, w5.if-eq-else-eq-5.is) in
+                                        grind (hexp, forwarding-expect)
+                                    | inr w5 ↦
+                                        elim w5.if-eq-else-eq-6.branch [
+                                          inl w6 ↦
+                                            let hte_n : lowered raw ≡ te_name = sym hn ∙ grind (with_lists, w5.eq-else-eq-6.ensures.value, w6.if-eq-else-eq-6.is) in
+                                            absurd (grind only (ap (λ n. member n stripped_names) (sym hte_n) ∙ hstr_f, stripped-te_name))
+                                        | inr w6 ↦
+                                            elim w6.if-among-else-among.branch [
+                                              inl w7 ↦
+                                                elim w7.match-client_forwarding.branch [
+                                                  inl w8 ↦
+                                                    let ht : w.if-eq-2.strip ≡ true =
+                                                      w1.strip-is ∙ w2.strip-is ∙ w3.strip-is ∙ w4.strip-is ∙ w5.strip-is ∙ w6.strip-is ∙ w7.strip-is ∙ w8.strip-is in
+                                                    absurd (grind only (ht, w.if-not-strip.is))
+                                                | inr w8 ↦
+                                                    let hpr : fwd ≡ profile-ClientForwarding.Preserve =
+                                                      sym w7.client_forwarding.ensures.value ∙ w8.in-Preserve.is in
+                                                    grind (ap strips_of hpr)
+                                                ]
+                                            | inr w7 ↦
+                                                let hnf : member (lowered raw) forwarding_names ≡ false =
+                                                  ap (λ n. member n forwarding_names) (sym hn) ∙ sym w6.among-else-among.ensures.value ∙ w7.if-among-else-among.is in
+                                                grind only hnf
                                             ]
-                                        | inr w7 ↦
-                                            let hnf : member (lowered raw) forwarding_names ≡ false =
-                                              ap (λ n. member n forwarding_names) (sym hn) ∙ sym w6.among-else-among.ensures.value ∙ w7.if-among-else-among.is in
-                                            grind only hnf
                                         ]
                                     ]
                                 ]
                             ]
-                        ]
-                    ] in
-                  (w1.canonical_bytes-is, hst_f)
-              ] in
-            let hkept_cons : kept_fields fwd ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields fwd sp.0 =
-              elim fwd as (λ f. (member (lowered raw) forwarding_names && strips_of f) ≡ false
-                             → kept_fields f ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields f sp.0) [
-                profile-ClientForwarding.Strip ↦ λ h. grind only (hstr_f, h)
-              | profile-ClientForwarding.Reject ↦ λ h. grind only (hstr_f, h)
-              | profile-ClientForwarding.Preserve ↦ λ h. grind only (hstr_f, h)
-              ] hbr.1 in
-            let hmap : map field_line_text (kept_fields fwd fs)
-                     ≡ map field_line_text known.loop-li.kept
-                       ++ (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0)) =
-              ap (λ l. map field_line_text (kept_fields fwd l)) sp.1
-              ∙ ap (map field_line_text) (kept-append fwd fs1 ((raw, val) ∷ sp.0))
-              ∙ ap (λ t. map field_line_text (kept_fields fwd fs1 ++ t)) hkept_cons
-              ∙ map-field_line_text-append (kept_fields fwd fs1) ((lowered raw, val) ∷ kept_fields fwd sp.0)
-              ∙ ap (λ k. map field_line_text k ++ (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0)))
-                  (sym known.loop-li.invariant.1.8) in
-            let hhb_split : head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields fwd fs))
-                          ≡ length (field_line_text (host_name, canon)) + 2
-                            + (head_bytes (map field_line_text known.loop-li.kept)
-                               + (length (field_line_text (lowered raw, val)) + 2
-                                  + head_bytes (map field_line_text (kept_fields fwd sp.0)))) =
-              ap (λ m. length (field_line_text (host_name, canon)) + 2 + head_bytes m) hmap
-              ∙ ap (λ n. length (field_line_text (host_name, canon)) + 2 + n)
-                  (head_bytes-append (map field_line_text known.loop-li.kept)
-                    (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0))) in
-            let hlen_eq : length (field_line_text (lowered raw, val)) ≡ w.line_len.result =
-              omega (length-field_line_text (lowered raw) val, ap length (sym hsp.2.1), ap length (sym hval),
-                     w.len-then-not-among.ensures.value, w.len-then-not-among-2.ensures.value, w.line_len.is) in
-            let hsum_le : known.loop-li.canonical_bytes + (w.line_len.result + 2) ≤ prof.limits.max_header_bytes =
-              elim known.loop-li.host as (λ oh.
-                elim oh [
-                  None ↦ host_values fs1 ≡ []
-                | Some h ↦ CanonicalHost h
-                         × (ProfileOk prof
-                            → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
-                              × ((prof.allowed_hosts ≡ []) ⊎ (member name prof.allowed_hosts ≡ true)))
-                ]
-                → (known.loop-li.canonical_bytes ≡ head_bytes (elim oh [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text known.loop-li.kept))
-                → known.loop-li.canonical_bytes + (w.line_len.result + 2) ≤ prof.limits.max_header_bytes) [
-                None ↦ λ _ hcb.
-                  omega (hcf.2, hhb_split, hcb, hlen_eq)
-              | Some h ↦ λ hh hcb.
-                  let h1 = hh.1 hpok in
-                  let hhv_app : host_values fs ≡ h1.0 ∷ host_values ((raw, val) ∷ sp.0) =
-                    ap host_values sp.1 ∙ host_values-append fs1 ((raw, val) ∷ sp.0)
-                    ∙ ap (λ l. l ++ host_values ((raw, val) ∷ sp.0)) h1.2 in
-                  let ehv : h1.0 ≡ hhost_ex.0 = grind only (sym hhv_app ∙ hhost_ex.2) in
-                  let hcan : h ≡ canon =
-                    (HostValue-unique hhost_ex.0 h1.1 h hhost_ex.1 canon
-                      (subst (λ v. HostValue v h1.1 h) ehv h1.3) hhost_ex.3).1 in
-                  let hcb' : known.loop-li.canonical_bytes
-                           ≡ length (field_line_text (host_name, canon)) + 2 + head_bytes (map field_line_text known.loop-li.kept) =
-                    hcb ∙ ap (λ c. length (field_line_text (host_name, c)) + 2 + head_bytes (map field_line_text known.loop-li.kept)) hcan in
-                  omega (hcf.2, hhb_split, hcb', hlen_eq)
-              ] known.loop-li.invariant.1.5 (known.loop-li.invariant.1.12 hpok) in
-            omega (hsum_le, hbr.0, known.loop-li.invariant.1.9,
-                   w.if-line_len-max_header_bytes-then-not-among.is,
-                   ap (λ l. l.max_header_bytes) w.limits-then-not-among-2.ensures.value)
-        ]
-    ])
-
-pub fields-check_fields-returns-in-None {𝓁} : fields-check_fields-returns-in-None-goal {𝓁}
-fields-check_fields-returns-in-None known =
-  let inp = known.args.input.now in
-  let ls = known.args.lines.now.fields in
-  let compat = compat_of known.args.profile.now in
-  let fs1 = known.loop-li.invariant.1.0 in
-  let htake : take known.loop-li.li ls ≡ ls =
-    take_of_length-le ls (omega (known.loop-li-test.is, known.len.ensures.value)) in
-  let hfls1 : FieldLines compat (line_texts inp ls) fs1 =
-    subst (λ t. FieldLines compat (line_texts inp t) fs1) htake known.loop-li.invariant.1.1 in
-  let hhv_nil : host_values fs1 ≡ [] =
-    subst (λ oh. elim oh [
-      None ↦ host_values fs1 ≡ []
-    | Some h ↦ CanonicalHost h
-             × (ProfileOk known.args.profile.now
-                → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
-                  × ((known.args.profile.now.allowed_hosts ≡ []) ⊎ (member name known.args.profile.now.allowed_hosts ≡ true)))
-    ]) known.in-None-host.is known.loop-li.invariant.1.5 in
-  err-of-fail known.fail-in-None-3.ensures.value (λ _ _ fs _ hfls _ _ hhost_ex _ _ _.
-    let efs : fs ≡ fs1 = field-lines-unique compat (line_texts inp ls) fs fs1 hfls hfls1 in
-    absurd (grind only (sym hhost_ex.2 ∙ ap host_values efs ∙ hhv_nil)))
+                        ] in
+                      (w1.canonical_bytes-is, hst_f)
+                  ] in
+                let hkept_cons : kept_fields fwd ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields fwd sp.0 =
+                  elim fwd as (λ f. (member (lowered raw) forwarding_names && strips_of f) ≡ false
+                                 → kept_fields f ((raw, val) ∷ sp.0) ≡ (lowered raw, val) ∷ kept_fields f sp.0) [
+                    profile-ClientForwarding.Strip ↦ λ h. grind only (hstr_f, h)
+                  | profile-ClientForwarding.Reject ↦ λ h. grind only (hstr_f, h)
+                  | profile-ClientForwarding.Preserve ↦ λ h. grind only (hstr_f, h)
+                  ] hbr.1 in
+                let hmap : map field_line_text (kept_fields fwd fs)
+                         ≡ map field_line_text known.loop-li.kept
+                           ++ (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0)) =
+                  ap (λ l. map field_line_text (kept_fields fwd l)) sp.1
+                  ∙ ap (map field_line_text) (kept-append fwd fs1 ((raw, val) ∷ sp.0))
+                  ∙ ap (λ t. map field_line_text (kept_fields fwd fs1 ++ t)) hkept_cons
+                  ∙ map-field_line_text-append (kept_fields fwd fs1) ((lowered raw, val) ∷ kept_fields fwd sp.0)
+                  ∙ ap (λ k. map field_line_text k ++ (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0)))
+                      (sym known.loop-li.invariant.1.8) in
+                let hhb_split : head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields fwd fs))
+                              ≡ length (field_line_text (host_name, canon)) + 2
+                                + (head_bytes (map field_line_text known.loop-li.kept)
+                                   + (length (field_line_text (lowered raw, val)) + 2
+                                      + head_bytes (map field_line_text (kept_fields fwd sp.0)))) =
+                  ap (λ m. length (field_line_text (host_name, canon)) + 2 + head_bytes m) hmap
+                  ∙ ap (λ n. length (field_line_text (host_name, canon)) + 2 + n)
+                      (head_bytes-append (map field_line_text known.loop-li.kept)
+                        (field_line_text (lowered raw, val) ∷ map field_line_text (kept_fields fwd sp.0))) in
+                let hlen_eq : length (field_line_text (lowered raw, val)) ≡ w.line_len.result =
+                  omega (length-field_line_text (lowered raw) val, ap length (sym hsp.2.1), ap length (sym hval),
+                         w.len-then-not-among.ensures.value, w.len-then-not-among-2.ensures.value, w.line_len.is) in
+                let hsum_le : known.loop-li.canonical_bytes + (w.line_len.result + 2) ≤ prof.limits.max_header_bytes =
+                  elim known.loop-li.host as (λ oh.
+                    elim oh [
+                      None ↦ host_values fs1 ≡ []
+                    | Some h ↦ CanonicalHost h
+                             × (ProfileOk prof
+                                → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
+                                  × ((prof.allowed_hosts ≡ []) ⊎ (member name prof.allowed_hosts ≡ true)))
+                    ]
+                    → (known.loop-li.canonical_bytes ≡ head_bytes (elim oh [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text known.loop-li.kept))
+                    → known.loop-li.canonical_bytes + (w.line_len.result + 2) ≤ prof.limits.max_header_bytes) [
+                    None ↦ λ _ hcb.
+                      omega (hcf.2, hhb_split, hcb, hlen_eq)
+                  | Some h ↦ λ hh hcb.
+                      let h1 = hh.1 hpok in
+                      let hhv_app : host_values fs ≡ h1.0 ∷ host_values ((raw, val) ∷ sp.0) =
+                        ap host_values sp.1 ∙ host_values-append fs1 ((raw, val) ∷ sp.0)
+                        ∙ ap (λ l. l ++ host_values ((raw, val) ∷ sp.0)) h1.2 in
+                      let ehv : h1.0 ≡ hhost_ex.0 = grind only (sym hhv_app ∙ hhost_ex.2) in
+                      let hcan : h ≡ canon =
+                        (HostValue-unique hhost_ex.0 h1.1 h hhost_ex.1 canon
+                          (subst (λ v. HostValue v h1.1 h) ehv h1.3) hhost_ex.3).1 in
+                      let hcb' : known.loop-li.canonical_bytes
+                               ≡ length (field_line_text (host_name, canon)) + 2 + head_bytes (map field_line_text known.loop-li.kept) =
+                        hcb ∙ ap (λ c. length (field_line_text (host_name, c)) + 2 + head_bytes (map field_line_text known.loop-li.kept)) hcan in
+                      omega (hcf.2, hhb_split, hcb', hlen_eq)
+                  ] known.loop-li.invariant.1.5 (known.loop-li.invariant.1.12 hpok) in
+                omega (hsum_le, hbr.0, known.loop-li.invariant.1.9,
+                       w.if-line_len-max_header_bytes-then-not-among.is,
+                       ap (λ l. l.max_header_bytes) w.limits-then-not-among-2.ensures.value)
+            ]
+        ])
+  | inr (inr way) ↦
+      let inp = known.args.input.now in
+      let ls = known.args.lines.now.fields in
+      let compat = compat_of known.args.profile.now in
+      let fs1 = known.loop-li.invariant.1.0 in
+      let htake : take known.loop-li.li ls ≡ ls =
+        take_of_length-le ls (omega (way.loop-li-test.is, known.len.ensures.value)) in
+      let hfls1 : FieldLines compat (line_texts inp ls) fs1 =
+        subst (λ t. FieldLines compat (line_texts inp t) fs1) htake known.loop-li.invariant.1.1 in
+      let hhv_nil : host_values fs1 ≡ [] =
+        subst (λ oh. elim oh [
+          None ↦ host_values fs1 ≡ []
+        | Some h ↦ CanonicalHost h
+                 × (ProfileOk known.args.profile.now
+                    → (hv : List ℕ) × (name : List ℕ) × (host_values fs1 ≡ hv ∷ []) × HostValue hv name h
+                      × ((known.args.profile.now.allowed_hosts ≡ []) ⊎ (member name known.args.profile.now.allowed_hosts ≡ true)))
+        ]) way.in-None-host.is known.loop-li.invariant.1.5 in
+      err-of-fail (subst (λ x. elim x [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ]) (sym way.value-is) way.fail-in-None-3.ensures.value) (λ _ _ fs _ hfls _ _ hhost_ex _ _ _ _.
+        let efs : fs ≡ fs1 = field-lines-unique compat (line_texts inp ls) fs fs1 hfls hfls1 in
+        absurd (grind only (sym hhost_ex.2 ∙ ap host_values efs ∙ hhv_nil)))
+  ]
 
 pub fields-check_fields-returns-2 {𝓁} : fields-check_fields-returns-2-goal {𝓁}
 fields-check_fields-returns-2 known =
@@ -2949,7 +3027,8 @@ fields-check_fields-returns-2 known =
           known.in-Some-host.is in
   (fs, hfls, hfr_and_max.0, hhost_inv.0, hfr_and_max.1, hhost_inv.1,
    known.loop-li.invariant.1.6, known.loop-li.invariant.1.7, known.loop-li.invariant.1.8,
-   known.loop-li.invariant.1.9, hhl_le, known.loop-li.invariant.1.11, hcb_eq)
+   known.loop-li.invariant.1.9, hhl_le, known.loop-li.invariant.1.11, hcb_eq,
+   known.loop-li.invariant.1.13)
 
 pub body-read-returns {𝓁} : body-read-returns-goal {𝓁}
 body-read-returns known =
@@ -7007,8 +7086,15 @@ check_parts-returns-in_err-fields known =
     let hmax : (n : ℕ) → framing p.fields ≡ length_of n → n ≤ prof.limits.max_body = λ n hlen.
       (subst (λ fr. BodyFits compat prof.limits fr hacc.2 p.body) hlen hacc.6).2 in
     let hcf = CanonFits-extract prof.limits (normalize_view prof p canon) hacc.16 in
+    let rl = known.in_ok-line.field-0 in
+    let hrl = ok-of known.in_ok-line.is known.request_line-line.ensures.value in
+    let erq = request-line-unique compat (line_text inp ls.request_line) p.method rl.method p.target hrl.0
+      (subst (λ l. RequestLine compat l p.method p.target) eh.0 hacc.4) hrl.2 in
+    let hmeth : p.method ≡ known.deref.result.now = erq.0 ∙ grind only known.deref.ensures.value in
+    let hstrict : strict_ok compat (bodyless known.deref.result.now) p.fields ≡ true =
+      subst (λ mm. strict_ok compat (bodyless mm) p.fields ≡ true) hmeth hacc.18 in
     err-of known.in_err-fields.is known.check_fields-fields.ensures.value
-      hpok p.fields canon hfls hnot_ref hmax hacc.12 hacc.14 hacc.15 (hcf.0, hcf.1, omega hcf.3))
+      hpok p.fields canon hfls hnot_ref hmax hacc.12 hacc.14 hacc.15 (hcf.0, hcf.1, omega hcf.3) hstrict)
 
 pub check_parts-returns-then-not-eq {𝓁} : check_parts-returns-then-not-eq-goal {𝓁}
 check_parts-returns-then-not-eq known =
@@ -7381,7 +7467,9 @@ check_parts-returns known =
       hfields.6,
       hfields.7,
       hcf,
-      grind),
+      grind,
+      subst (λ mm. strict_ok compat (bodyless mm) fs ≡ true)
+        (sym (let hm : rl.method ≡ known.deref.result.now = grind only known.deref.ensures.value in hm)) hfields.13),
      (refl, refl, hrl.7, hrl.8, hrl.9, hrl.10, hfields.8, hframed, refl)) in
   (p, hsyn, refl, refl, hfields.3, hrl.11, hrl.12, hacc)
 

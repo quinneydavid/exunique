@@ -1,0 +1,8 @@
+id     = "HDR-019"
+title  = "Expect: 100-continue rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "bad_expect"
+refs   = ["RFC 9110 §10.1.1", "SPEC §A5.7", "Kettle 2025, HTTP/1.1 must die (Expect desync)"]
+tags   = ["headers", "expect", "smuggling"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\n\r\n'

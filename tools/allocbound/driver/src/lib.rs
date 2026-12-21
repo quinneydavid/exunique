@@ -83,8 +83,9 @@ fn small_limits() -> Profile {
     }
 }
 
-/// `noted` gives the bytes the allocator has noted so far.
-pub fn run(noted: fn() -> usize) -> u8 {
+/// `noted` gives the bytes the allocator has noted so far (requests and frees); `stats` gives (bytes
+/// requested, requests, live bytes, peak live bytes); `reset_peak` starts a new peak from the live bytes.
+pub fn run(noted: fn() -> usize, stats: fn() -> (usize, usize, usize, usize), reset_peak: fn()) -> u8 {
     let strict = Profile::strict();
     let small = small_limits();
     let wide = wide_head(strict.limits());
@@ -104,21 +105,37 @@ pub fn run(noted: fn() -> usize) -> u8 {
         let l = profile.limits();
         let limits_total = l.max_request_line + l.max_header_bytes + l.max_body as usize;
         let scale = if input.len() < limits_total { input.len() } else { limits_total };
+        reset_peak();
         let before = noted();
+        let (req0, n0, live0, _) = stats();
         let verdict = check(input, profile);
         let used = noted() - before;
+        let (req1, n1, live1, peak1) = stats();
         let accepted = matches!(verdict, Verdict::Accept { .. });
         drop(verdict);
+        // The ordered requests, summarised: how many, their bytes, the most live at once, and the bytes
+        // requested and given back inside check() (temporaries), which a final-state count would miss.
+        let requested = req1 - req0;
+        let requests = n1 - n0;
+        let peak = peak1 - live0;
+        let kept = live1.wrapping_sub(live0);
+        let temporaries = requested.wrapping_sub(kept);
         let bound = K * scale + C;
-        let ok = used <= bound;
+        // The total notes every request and every free, so it covers temporaries; the peak can't exceed
+        // what was requested, and what stays live can't exceed the peak.
+        let ok = used <= bound && peak <= requested && kept <= peak;
         println!(
-            "{} {:32} input={:>9} scale={:>9} allocated={:>10} ({:.2} per octet) {}",
+            "{} {:32} input={:>9} scale={:>9} noted={:>10} ({:.2} per octet) requests={:>5} requested={:>10} peak={:>10} temporaries={:>10} {}",
             if ok { "ok  " } else { "FAIL" },
             name,
             input.len(),
             scale,
             used,
             used as f64 / scale as f64,
+            requests,
+            requested,
+            peak,
+            temporaries,
             if accepted { "accept" } else { "reject" }
         );
         failed |= !ok;

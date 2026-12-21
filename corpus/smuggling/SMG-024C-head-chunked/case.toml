@@ -1,0 +1,8 @@
+id               = "SMG-024C"
+title            = "HEAD with Transfer-Encoding: chunked accepted in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["RFC 9110 §9.3.2", "SPEC §A5.5", "SPEC §A8"]
+tags             = ["smuggling", "framing", "chunked", "get-body", "compat"]
+source           = 'HEAD / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n'
+canonical_source = 'HEAD / HTTP/1.1\r\nhost: example.com\r\ncontent-length: 5\r\n\r\nhello'
