@@ -42,7 +42,7 @@ from Rattle.core.specs.Traits.Iterator use values
 from Rattle.safereq_core.specs.Accepts use
   CONNECT, TRACE, HostValue, LinesFit, ProfileOk, decode as decode_spec, escapes_ok, field_line_text, fields_ok, head_bytes,
   host_name, host_values, kept as kept_fields, map_list, member, names_distinct, normalize,
-  params_ok, query_view, singletons_ok
+  params_ok, query_view, singletons_ok, bodyless, strict_ok
 from Rattle.safereq_core.specs.Canonical use crlf, decimal, field_lines, target_part, version_and_host
 from Rattle.safereq_core.specs.Code use compat_of, line_text, line_texts, slice
 from Rattle.safereq_core.specs.Grammar use
@@ -86,11 +86,11 @@ chars-lowercase = record {
   loop-b = λ now. now.out ++ lowered now.b-iterator ≡ lowered now.bytes.now;
 }
 
--- Reason::from_code: linear scan over the 55-element Reason::ALL table.
+-- Reason::from_code: linear scan over the 56-element Reason::ALL table.
 abbrev pub reason-impl-Reason-from_code {𝓁} : reason-impl-Reason-from_code-given {𝓁, _}
 reason-impl-Reason-from_code = record {
-  loop-i = λ now. now.i ≤ 55;
-  loop-i-measure = λ now. 55 - now.i;
+  loop-i = λ now. now.i ≤ 56;
+  loop-i-measure = λ now. 56 - now.i;
 }
 
 -- view::serialize: accumulates canonical output; `name-iterator` holds the remaining fields.
@@ -531,7 +531,8 @@ fields-check_fields = record {
                       | Some p ↦ length (field_line_text p) ≤ now.profile.now.limits.max_field_line
                       ])
                     × (ProfileOk now.profile.now
-                       → now.canonical_bytes ≡ head_bytes (elim now.host [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text now.kept)));
+                       → now.canonical_bytes ≡ head_bytes (elim now.host [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text now.kept))
+                    × (strict_ok (compat_of now.profile.now) (bodyless now.method.now) fs ≡ true));
   loop-li-measure = λ now. length now.lines.fields - now.li;
 }
 

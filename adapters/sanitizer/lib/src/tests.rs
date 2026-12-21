@@ -408,6 +408,13 @@ fn default_config(upstream: SocketAddr) -> Config {
     }
 }
 
+/// Compat mode: the only mode that lets `Expect: 100-continue` through (SPEC.md §A5.7).
+fn compat_config(upstream: SocketAddr) -> Config {
+    let mut config = default_config(upstream);
+    config.profile = Profile::compat();
+    config
+}
+
 fn send_and_read_all(addr: SocketAddr, request: &[u8]) -> Vec<u8> {
     let mut stream = TcpStream::connect(addr).unwrap();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -574,7 +581,7 @@ fn integration_4_chunked_request_dechunked_to_origin() {
 #[test]
 fn integration_5_expect_100_continue() {
     let origin = TestOrigin::start(vec![b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone".to_vec()]);
-    let hop = TestHop::start(default_config(origin.addr));
+    let hop = TestHop::start(compat_config(origin.addr));
 
     let head = b"POST /upload HTTP/1.1\r\n\
                  Host: example.com\r\n\
@@ -584,7 +591,7 @@ fn integration_5_expect_100_continue() {
     let body = b"hello";
     let mut full = head.to_vec();
     full.extend_from_slice(body);
-    let want_canon = expected_canonical(&full, &Profile::strict());
+    let want_canon = expected_canonical(&full, &Profile::compat());
 
     let mut stream = TcpStream::connect(hop.addr).unwrap();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -972,7 +979,7 @@ fn integration_13_expect_gets_exactly_one_100_continue() {
     let origin = TestOrigin::start(vec![
         b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
     ]);
-    let hop = TestHop::start(default_config(origin.addr));
+    let hop = TestHop::start(compat_config(origin.addr));
     let head = b"POST /u HTTP/1.1\r\nHost: example.com\r\nexPECT:  100-Continue \r\nContent-Length: 5\r\n\r\n";
     let resp = send_head_then_body(hop.addr, head, b"hello", Duration::from_millis(300));
     assert_eq!(
@@ -990,13 +997,34 @@ fn integration_14_expect_in_one_piece_relays_the_origin_100() {
     let origin = TestOrigin::start(vec![
         b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
     ]);
-    let hop = TestHop::start(default_config(origin.addr));
+    let hop = TestHop::start(compat_config(origin.addr));
     let req = b"POST /u HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello";
     let resp = send_and_read_all(hop.addr, req);
     assert_eq!(
         resp,
         b"HTTP/1.1 100 Continue\r\nconnection: close\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nconnection: close\r\n\r\nok"
     );
+    hop.stop();
+    origin.stop();
+}
+
+#[test]
+fn integration_14b_strict_refuses_expect_with_417() {
+    // Strict mode refuses any Expect field (SPEC.md §A5.7): the hop answers 417 as soon as it has
+    // the head, sends no 100 Continue and never opens the origin connection.
+    let origin = TestOrigin::start(vec![b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec()]);
+    let hop = TestHop::start(default_config(origin.addr));
+    let head = b"POST /u HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n";
+    let mut stream = TcpStream::connect(hop.addr).unwrap();
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    stream.write_all(head).unwrap();
+    stream.flush().unwrap();
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).unwrap();
+    assert!(resp.starts_with(b"HTTP/1.1 417 Expectation Failed\r\n"), "got {:?}", String::from_utf8_lossy(&resp));
+    assert!(resp.ends_with(b"\r\n\r\nbad_expect\n"), "got {:?}", String::from_utf8_lossy(&resp));
+    assert!(find_subslice(&resp, b"100 Continue").is_none());
+    assert_eq!(origin.conn_count(), 0);
     hop.stop();
     origin.stop();
 }

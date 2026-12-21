@@ -1,6 +1,6 @@
 # Exunique Specification v0.1 (draft)
 
-*Formerly SafeReq (the tool and reason codes keep that name). Status: draft for implementation. Date: 2026-12-19. Revised 2026-12-20: the spec-conformance review's clarifications (§A4.1 absolute-form, §A5.1 field-value ABNF, §A5.3 numeric-looking hosts and the IPv6 subset, proof status in the Languages table); each states what the implementation and its formal specs already did.*
+*Formerly SafeReq (the tool and reason codes keep that name). Status: draft for implementation. Date: 2026-12-19. Revised 2026-12-20: the spec-conformance review's clarifications (§A4.1 absolute-form, §A5.1 field-value ABNF, §A5.3 numeric-looking hosts and the IPv6 subset, proof status in the Languages table); each states what the implementation and its formal specs already did. Revised 2026-12-21: strict mode refuses any `expect` field and framing on GET or HEAD (§A5.5, §A5.7, new code `body_not_allowed`), against the Expect and 0.CL desyncs (Kettle 2025).*
 
 Exunique is a formally verified HTTP/1.1 request checker and canonicalizer that any gateway, proxy, WAF or framework can adopt. This document is the single source of truth for the build. It has four parts:
 
@@ -205,6 +205,8 @@ These MUST appear at most once (configurable `singleton_fields`). A second insta
 | `transfer-encoding` only | Value MUST be exactly the token `chunked` (case-insensitive) and nothing else. Any other coding or list → REJECT(`unsupported_te`) → 501. Body is parsed per §A5.6. |
 | Both CL and TE | REJECT(`cl_and_te`). |
 
+A `GET` or `HEAD` request MUST NOT carry framing: a `content-length` or `transfer-encoding` field line on either method, whatever its value (`Content-Length: 0` included), → REJECT(`body_not_allowed`) → 400, at the start of that field line. This is checked after the line's own framing rules above, so a malformed or conflicting framing field on GET keeps its own reason. Many servers ignore a body on GET or HEAD and read its octets as the next request (0.CL desync, Kettle 2025). *(compat: not checked; framing on GET or HEAD follows the table above.)*
+
 ### A5.6 Chunked body (strict)
 
 ```
@@ -226,7 +228,7 @@ last-chunk   = "0" CRLF            ; exactly one "0"
 
 - `connection`: if present, its value MUST be exactly `close` or `keep-alive` (case-insensitive). Anything else, including listing other field names, → REJECT(`bad_connection`). This blocks hop-by-hop stripping attacks that make a proxy remove auth or forwarding headers.
 - `upgrade` → REJECT(`upgrade_unsupported`) in v0.1. (WebSocket support is planned for v0.2.)
-- `expect`: only `100-continue` (case-insensitive) is allowed → otherwise REJECT(`bad_expect`) → 417.
+- `expect` → REJECT(`bad_expect`) → 417, at the start of its value, whatever the value. *(compat: only `100-continue` (case-insensitive) is allowed → otherwise REJECT(`bad_expect`).)* A client waiting for `100 Continue` and a front end that answers it, or forwards the head without its body, disagree on where the next request starts (the vanilla Expect desync, Kettle 2025).
 - `te` (the TE field, not `transfer-encoding`): only `trailers` is allowed → otherwise REJECT(`bad_te`) → 400. It's stripped from canonical output.
 - **Override headers**, the known access-control bypass vectors, are rejected when present: `x-original-url`, `x-rewrite-url`, `x-http-method-override`, `x-http-method`, `x-method-override` → REJECT(`override_header`).
 - **Client-supplied forwarding headers**: `forwarded`, `x-forwarded-for`, `x-forwarded-host`, `x-forwarded-proto`, `x-forwarded-port`, `x-real-ip`, `x-client-ip`. Behavior depends on the `client_forwarding` setting:
@@ -283,6 +285,8 @@ Invariant: `serialize(view) = canonical` (Theorem T5).
 | duplicate query names | reject | preserve in order |
 | obs-text in field values | reject | preserve |
 | chunk extensions | reject | discard |
+| `expect` field | reject | `100-continue` only |
+| framing (CL or TE) on GET or HEAD | reject | as §A5.5 |
 
 Everything else is identical in both modes. **Both modes MUST satisfy T2 (unambiguity).**
 
@@ -315,13 +319,15 @@ A stable enum. New codes may be added. Existing codes MUST NOT change meaning.
 | `dot_segment` | 400 | `bad_connection` | 400 |
 | `trailing_slash` | 400 | `upgrade_unsupported` | 400 |
 | `path_too_deep` | 414 | `bad_expect` | 417 |
-| `bad_te` | 400 | | |
+| `bad_te` | 400 | `body_not_allowed` | 400 |
 | `empty_query` / `empty_param` | 400 | `override_header` | 400 |
 | `bad_param_name` | 400 | `forwarding_header` | 400 |
 | `duplicate_param` | 400 | `field_line_too_long` / `headers_too_large` / `too_many_headers` | 431 |
 | `too_many_params` | 414 | `body_too_large` | 413 |
 
 **Precedence:** when several violations exist, the checker reports the first one its ordered parsing stages meet (CLAUDE.md "Precedence"). The order is defined by the reference implementation, and the corpus pins it.
+
+Inside one field line, the strict-only `expect` and `body_not_allowed` checks come after that line's own rules (singleton, Host, framing value, §A5.7 value rules) and before the limits on its canonical form; an earlier field line's violation comes first, as for any field rule.
 
 ## A11. Configuration
 
@@ -550,6 +556,9 @@ Notation: `\r\n` is CRLF. `H` = `Host: example.com\r\n`. Expectations are strict
 | SMG-018 | `Content-Length: 99999999999999999999` | `bad_content_length` |
 | SMG-019 | leading CRLF before request line | `leading_whitespace` |
 | SMG-020 | two SP between method and target | `bad_request_line` |
+| SMG-022 | `GET` with `Content-Length: 5` and a 5-octet body | `body_not_allowed` (compat: accept) |
+| SMG-023 | `GET` with `Content-Length: 0` | `body_not_allowed` (compat: accept) |
+| SMG-024 | `HEAD` with `Transfer-Encoding: chunked` | `body_not_allowed` (compat: accept) |
 
 ## D3. Path normalization and access-control bypass
 
@@ -609,6 +618,7 @@ Notation: `\r\n` is CRLF. `H` = `Host: example.com\r\n`. Expectations are strict
 | HDR-016 | method `get` (lowercase) | `method_not_allowed` |
 | HDR-017 | method `TRACE` | `method_not_allowed` |
 | HDR-018 | `HTTP/1.0` | `bad_version` |
+| HDR-019 | `GET` with `Expect: 100-continue` | `bad_expect` (compat: accept) |
 
 ## D6. Idempotence checks
 

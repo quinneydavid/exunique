@@ -126,7 +126,7 @@ fn check_parts(input: &[u8], profile: &Profile) -> Result<RequestView, Fail>
 {
     let lines = head::lex(input, profile.limits())?;
     let line = head::request_line(input, lines.request_line, profile)?;
-    let fields = fields::check_fields(input, &lines, profile)?;
+    let fields = fields::check_fields(input, &lines, &line.method, profile)?;
     if let target::Form::Absolute { authority_start, authority_end } = line.target.form {
         // Only reached in compat mode: strict rejects absolute-form in the request line.
         match host::parse(&input[authority_start..authority_end]) {

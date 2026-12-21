@@ -1,0 +1,8 @@
+id     = "SMG-024"
+title  = "HEAD with Transfer-Encoding: chunked rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "body_not_allowed"
+refs   = ["RFC 9110 §9.3.2", "SPEC §A5.5", "Kettle 2025, HTTP/1.1 must die"]
+tags   = ["smuggling", "framing", "chunked", "get-body"]
+source = 'HEAD / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n'

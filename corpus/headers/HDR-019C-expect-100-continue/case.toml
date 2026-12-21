@@ -1,0 +1,8 @@
+id               = "HDR-019C"
+title            = "Expect: 100-continue kept in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["RFC 9110 §10.1.1", "SPEC §A5.7", "SPEC §A8"]
+tags             = ["headers", "expect", "compat"]
+source           = 'GET / HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\n\r\n'
+canonical_source = 'GET / HTTP/1.1\r\nhost: example.com\r\nexpect: 100-continue\r\n\r\n'

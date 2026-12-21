@@ -21,7 +21,7 @@ from Rattle.safereq_core.specs.Accepts use
   forwarding_names, framed_of, head_bytes, host_name, host_values, is_dot, kept, map_list,
   map_value, member, names_distinct, norm_escape, normalize, normalize_view, param_ok, params_ok,
   path_ok, path_view, query_canonical, query_ok, query_view, segment_ok, singletons_ok,
-  stripped_names
+  stripped_names, strict_field_ok, strict_ok, bodyless
 from Rattle.safereq_core.specs.Canonical use
   canonical, content_length_prefix, crlf, decimal, field_lines, length_line, target_part,
   version_and_host
@@ -1330,6 +1330,67 @@ fields_ok-canonical fwd canon fs framed n hok =
     ] in
   grind only (field_ok-host fwd canon, fields_ok-append fwd (kept fwd fs) (cond framed [ (content_length, decimal n) ] []) (fields_ok-kept fwd fs hok) htail)
 
+-- Strict mode's field rules (§A5.5, §A5.7) on the canonical field list.
+
+strict_ok-true : (bl : Bool) (fs : List (List ℕ × List ℕ)) → strict_ok true bl fs ≡ true
+strict_ok-true _ [] = refl
+strict_ok-true bl ((n, v) ∷ fs) = grind only (strict_ok-true bl fs)
+
+strict_ok-append : (c bl : Bool) (a b : List (List ℕ × List ℕ))
+  → strict_ok c bl a ≡ true → strict_ok c bl b ≡ true → strict_ok c bl (a ++ b) ≡ true
+strict_ok-append _ _ [] _ _ hb = hb
+strict_ok-append c bl ((n, v) ∷ a) b ha hb =
+  grind only (ha, strict_ok-append c bl a b (grind only ha) hb)
+
+strict_ok-kept : (c bl : Bool) (fwd : profile-ClientForwarding) (fs : List (List ℕ × List ℕ))
+  → strict_ok c bl fs ≡ true → strict_ok c bl (kept fwd fs) ≡ true
+strict_ok-kept _ _ _ [] _ = refl
+strict_ok-kept c bl fwd ((n, v) ∷ fs) h =
+  let ih = strict_ok-kept c bl fwd fs (grind only h) in
+  let h0 : (c || strict_field_ok bl (lowered (lowered n))) ≡ true =
+    ap (λ m. c || strict_field_ok bl m) (lowered-lowered n) ∙ grind only h in
+  let b = member (lowered n) stripped_names || (member (lowered n) forwarding_names && strips_of fwd) in
+  ap (strict_ok c bl) (kept-cons fwd n v fs)
+  ∙ elim b as (λ d. strict_ok c bl (cond d (kept fwd fs) ((lowered n, v) ∷ kept fwd fs)) ≡ true) [
+      true ↦ ih
+    | false ↦ grind only (h0, ih)
+    ]
+
+-- A strict GET or HEAD has no framing field, so no body framing.
+strict-no-framing-names : (fs : List (List ℕ × List ℕ))
+  → strict_ok false true fs ≡ true
+  → (values_named content_length fs ≡ []) × (values_named transfer_encoding fs ≡ [])
+strict-no-framing-names [] _ = (refl, refl)
+strict-no-framing-names ((n, v) ∷ fs) h =
+  let ih = strict-no-framing-names fs (grind only h) in
+  let h1 : same (lowered n) content_length ≡ false = grind only h in
+  let h2 : same (lowered n) transfer_encoding ≡ false = grind only h in
+  (grind only (h1, ih.0), grind only (h2, ih.1))
+
+strict_ok-canonical : (c bl : Bool) (fwd : profile-ClientForwarding) (canon : List ℕ)
+  (fs : List (List ℕ × List ℕ)) (n : ℕ)
+  → strict_ok c bl fs ≡ true
+  → strict_ok c bl ((host_name, canon) ∷ (kept fwd fs ++ cond (framed_of (framing fs)) [ (content_length, decimal n) ] [])) ≡ true
+strict_ok-canonical true bl fwd canon fs n _ =
+  strict_ok-true bl ((host_name, canon) ∷ (kept fwd fs ++ cond (framed_of (framing fs)) [ (content_length, decimal n) ] []))
+strict_ok-canonical false true fwd canon fs n h =
+  let hnames = strict-no-framing-names fs h in
+  let hfr : framing fs ≡ no_body =
+    ap (λ l. framing_of l (values_named transfer_encoding fs)) hnames.0
+    ∙ ap (framing_of []) hnames.1 in
+  let htail : strict_ok false true (cond (framed_of (framing fs)) [ (content_length, decimal n) ] []) ≡ true =
+    ap (λ f. strict_ok false true (cond (framed_of f) [ (content_length, decimal n) ] [])) hfr in
+  grind only (strict_ok-append false true (kept fwd fs) (cond (framed_of (framing fs)) [ (content_length, decimal n) ] [])
+                (strict_ok-kept false true fwd fs h) htail)
+strict_ok-canonical false false fwd canon fs n h =
+  let htail : strict_ok false false (cond (framed_of (framing fs)) [ (content_length, decimal n) ] []) ≡ true =
+    elim (framed_of (framing fs)) as (λ b. strict_ok false false (cond b [ (content_length, decimal n) ] []) ≡ true) [
+      false ↦ refl
+    | true ↦ grind_qf
+    ] in
+  grind only (strict_ok-append false false (kept fwd fs) (cond (framed_of (framing fs)) [ (content_length, decimal n) ] [])
+                (strict_ok-kept false false fwd fs h) htail)
+
 framing-and-body : (compat : Bool) (lim : profile-Limits) (fwd : profile-ClientForwarding)
   (canon : List ℕ) (fs : List (List ℕ × List ℕ)) (rest body : List ℕ) (fr : Framing)
   → framing fs ≡ fr
@@ -1535,5 +1596,6 @@ canonical-accepted prof input p canon _ hacc =
      singletons_ok-canonical prof.singleton_fields fwd canon p.fields framed (length p.body) hacc.14,
      fields_ok-canonical fwd canon p.fields framed (length p.body) hacc.15,
      subst (CanonFits lim) (sym eview) hacc.16,
-     hacc.17) in
+     hacc.17,
+     strict_ok-canonical (compat_of prof) (bodyless p.method) fwd canon p.fields (length p.body) hacc.18) in
   (p', hacc', eview)

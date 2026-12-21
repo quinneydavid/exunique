@@ -15,7 +15,21 @@ bazelisk_sha=e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
 cache=${RATTLE_DL_CACHE:-$HOME/.cache/rattle-dl}
 
 if [ -e "$build" ]; then echo "fetch-rattle: $build exists, leaving it alone" >&2; exit 1; fi
-[ -f "$root/third_party/rattle/rattle/MODULE.bazel" ] || { echo "fetch-rattle: run git submodule update --init" >&2; exit 1; }
+# Rattle's source at the pinned commit: the submodule in a git checkout, else (a copy without the gitlink,
+# such as a public release) a shallow clone of that exact commit.
+pin=3237c1496bb7566637d2bacf51c67d8c984d4e56
+src="$root/third_party/rattle"
+if [ ! -f "$src/rattle/MODULE.bazel" ]; then
+  if git -C "$root" ls-files --stage third_party/rattle 2>/dev/null | grep -q '^160000'; then
+    git -C "$root" submodule update --init third_party/rattle
+  else
+    mkdir -p "$src"
+    git -C "$src" init -q
+    git -C "$src" fetch -q --depth 1 https://github.com/anthropics/rattle.git "$pin"
+    git -C "$src" checkout -q FETCH_HEAD
+  fi
+fi
+[ "$(git -C "$src" rev-parse HEAD)" = "$pin" ] || { echo "fetch-rattle: third_party/rattle is not at $pin" >&2; exit 1; }
 mkdir -p "$cache"
 a="$cache/rattle-x86_64-linux.tar.zst"
 if ! echo "$archive_sha  $a" | sha256sum -c --status 2>/dev/null; then

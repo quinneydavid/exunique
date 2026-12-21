@@ -43,7 +43,7 @@ unsafe impl Allocator for Noting {
     }
 
     unsafe fn deallocate(&self, _block: *mut u8, size: usize, _align: usize) {
-        note(size);
+        note_free(size);
     }
 
     fn allocate_zeroed(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
@@ -53,23 +53,47 @@ unsafe impl Allocator for Noting {
 }
 
 thread_local! {
-    static TOTAL: usize = 0;
+    /// (total noted, bytes requested, requests, live bytes, peak live bytes): one thread local, so each
+    /// allocator method needs only it to be alive.
+    static NOTES: (usize, usize, usize, usize, usize) = (0, 0, 0, 0, 0);
 }
 
+/// A request: it counts towards the total, the requested bytes, the request count and the live bytes.
 fn note(size: usize) {
-    let total = TOTAL.replace(0);
-    TOTAL.replace(total.wrapping_add(size));
+    let (total, requested, requests, live, peak) = NOTES.replace((0, 0, 0, 0, 0));
+    let live = live.wrapping_add(size);
+    let peak = if live > peak { live } else { peak };
+    NOTES.replace((total.wrapping_add(size), requested.wrapping_add(size), requests.wrapping_add(1), live, peak));
+}
+
+/// A block given back: it counts towards the total (an over-count) and leaves the live bytes.
+fn note_free(size: usize) {
+    let (total, requested, requests, live, peak) = NOTES.replace((0, 0, 0, 0, 0));
+    NOTES.replace((total.wrapping_add(size), requested, requests, live.wrapping_sub(size), peak));
 }
 
 /// The bytes noted so far on this thread.
 fn noted() -> usize {
-    let total = TOTAL.replace(0);
-    TOTAL.replace(total);
-    total
+    let n = NOTES.replace((0, 0, 0, 0, 0));
+    NOTES.replace(n);
+    n.0
+}
+
+/// (bytes requested, requests, live bytes, peak live bytes) so far on this thread.
+fn stats() -> (usize, usize, usize, usize) {
+    let n = NOTES.replace((0, 0, 0, 0, 0));
+    NOTES.replace(n);
+    (n.1, n.2, n.3, n.4)
+}
+
+/// Starts a new peak from the bytes live now.
+fn reset_peak() {
+    let (total, requested, requests, live, _) = NOTES.replace((0, 0, 0, 0, 0));
+    NOTES.replace((total, requested, requests, live, live));
 }
 
 #[unconfined]
 #[partial]
 fn main() -> u8 {
-    allocbound_driver::run(noted)
+    allocbound_driver::run(noted, stats, reset_peak)
 }

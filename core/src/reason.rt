@@ -62,11 +62,13 @@ pub enum Reason {
     BodyTooLarge,
     /// Added in this implementation: a `te` field other than `trailers` (§A5.7 names no code).
     BadTe,
+    /// Added in this implementation (§A5.5, strict): framing on a GET or HEAD request.
+    BodyNotAllowed,
 }
 
 impl Reason {
     /// Every code, in the order of §A10 (then additions).
-    pub const ALL: [Reason; 55] = [
+    pub const ALL: [Reason; 56] = [
         Reason::LeadingWhitespace,
         Reason::BadRequestLine,
         Reason::MethodNotAllowed,
@@ -122,6 +124,7 @@ impl Reason {
         Reason::TooManyHeaders,
         Reason::BodyTooLarge,
         Reason::BadTe,
+        Reason::BodyNotAllowed,
     ];
 
     /// The reason with this wire name.
@@ -196,6 +199,7 @@ impl Reason {
             Reason::TooManyHeaders => "too_many_headers",
             Reason::BodyTooLarge => "body_too_large",
             Reason::BadTe => "bad_te",
+            Reason::BodyNotAllowed => "body_not_allowed",
         }
     }
 

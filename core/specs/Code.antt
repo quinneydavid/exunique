@@ -92,3 +92,4 @@ status_of Reason.HeadersTooLarge = 431
 status_of Reason.TooManyHeaders = 431
 status_of Reason.BodyTooLarge = 413
 status_of Reason.BadTe = 400
+status_of Reason.BodyNotAllowed = 400
