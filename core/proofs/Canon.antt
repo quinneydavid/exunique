@@ -1,0 +1,321 @@
+-- Lemmas for proving canonical path and query (Target.antt, SPEC.md §A4.3–A4.5).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.safereq_core.crate.proofs.Targets use AllOf-both, more_params-snoc
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, Filled, Param, is_hexdig, is_target_char, more_params, param_text, slashed
+from Rattle.safereq_core.specs.Helpers use joined_params
+from Rattle.safereq_core.specs.Target use
+  CanonicalPath, CanonicalQuery, Distinct, Item, ItemOk, ItemsOk, ParamOk as CanonParamOk,
+  ParamsOk, Segment, SegmentsOk, cont, escaped, four, is_literal_normal, item_text, items_text,
+  items_value, names, no_double, one, plain, segment_plain, three, two, utf8_ok, value_plain
+from native.Bool use eqb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- UTF-8 (RFC 3629 / Table 3-7) lemmas.
+
+pub utf8_ok-cons1 : (a : ℕ) (r : List ℕ)
+  → one a ≡ true → utf8_ok r ≡ true → utf8_ok (a ∷ r) ≡ true
+utf8_ok-cons1 a [] h1 _ = h1
+utf8_ok-cons1 a (b ∷ []) h1 hr = grind only (h1, hr)
+utf8_ok-cons1 a (b ∷ (c ∷ [])) h1 hr = grind only (h1, hr)
+utf8_ok-cons1 a (b ∷ (c ∷ (d ∷ r))) h1 hr = grind only (h1, hr)
+
+pub utf8_ok-cons2 : (a b : ℕ) (r : List ℕ)
+  → two a b ≡ true → utf8_ok r ≡ true → utf8_ok (a ∷ (b ∷ r)) ≡ true
+utf8_ok-cons2 a b [] h2 _ = grind only h2
+utf8_ok-cons2 a b (c ∷ []) h2 hr = grind only (h2, hr)
+utf8_ok-cons2 a b (c ∷ (d ∷ r)) h2 hr = grind only (h2, hr)
+
+pub utf8_ok-cons3 : (a b c : ℕ) (r : List ℕ)
+  → three a b c ≡ true → utf8_ok r ≡ true → utf8_ok (a ∷ (b ∷ (c ∷ r))) ≡ true
+utf8_ok-cons3 a b c [] h3 _ = grind only h3
+utf8_ok-cons3 a b c (d ∷ r) h3 hr = grind only (h3, hr)
+
+pub utf8_ok-cons4 : (a b c d : ℕ) (r : List ℕ)
+  → four a b c d ≡ true → utf8_ok r ≡ true → utf8_ok (a ∷ (b ∷ (c ∷ (d ∷ r)))) ≡ true
+utf8_ok-cons4 a b c d r h4 hr = grind only (h4, hr)
+
+pub utf8_ok-append : (xs ys : List ℕ)
+  → utf8_ok xs ≡ true → utf8_ok ys ≡ true → utf8_ok (xs ++ ys) ≡ true
+utf8_ok-append [] ys _ hys = hys
+utf8_ok-append (a ∷ []) ys hxs hys = utf8_ok-cons1 a ys hxs hys
+utf8_ok-append (a ∷ (b ∷ [])) ys hxs hys =
+  let c : ((one a ≡ true) × (utf8_ok (b ∷ []) ≡ true)) ⊎ (two a b ≡ true) = grind only hxs in
+  elim c [
+    inl h ↦ utf8_ok-cons1 a (b ∷ ys) h.0 (utf8_ok-cons1 b ys h.1 hys)
+  | inr h ↦ utf8_ok-cons2 a b ys h hys
+  ]
+utf8_ok-append (a ∷ (b ∷ (c ∷ []))) ys hxs hys =
+  let d : ((one a ≡ true) × (utf8_ok (b ∷ (c ∷ [])) ≡ true))
+        ⊎ ((two a b ≡ true) × (utf8_ok (c ∷ []) ≡ true))
+        ⊎ (three a b c ≡ true) = grind only hxs in
+  elim d [
+    inl h ↦ utf8_ok-cons1 a (b ∷ (c ∷ ys)) h.0 (utf8_ok-append (b ∷ (c ∷ [])) ys h.1 hys)
+  | inr (inl h) ↦ utf8_ok-cons2 a b (c ∷ ys) h.0 (utf8_ok-cons1 c ys h.1 hys)
+  | inr (inr h) ↦ utf8_ok-cons3 a b c ys h hys
+  ]
+utf8_ok-append (a ∷ (b ∷ (c ∷ (d ∷ r)))) ys hxs hys =
+  let e : ((one a ≡ true) × (utf8_ok (b ∷ (c ∷ (d ∷ r))) ≡ true))
+        ⊎ ((two a b ≡ true) × (utf8_ok (c ∷ (d ∷ r)) ≡ true))
+        ⊎ ((three a b c ≡ true) × (utf8_ok (d ∷ r) ≡ true))
+        ⊎ ((four a b c d ≡ true) × (utf8_ok r ≡ true)) = grind only hxs in
+  elim e [
+    inl h ↦ utf8_ok-cons1 a (b ∷ (c ∷ (d ∷ (r ++ ys)))) h.0 (utf8_ok-append (b ∷ (c ∷ (d ∷ r))) ys h.1 hys)
+  | inr (inl h) ↦ utf8_ok-cons2 a b (c ∷ (d ∷ (r ++ ys))) h.0 (utf8_ok-append (c ∷ (d ∷ r)) ys h.1 hys)
+  | inr (inr (inl h)) ↦ utf8_ok-cons3 a b c (d ∷ (r ++ ys)) h.0 (utf8_ok-append (d ∷ r) ys h.1 hys)
+  | inr (inr (inr h)) ↦ utf8_ok-cons4 a b c d (r ++ ys) h.0 (utf8_ok-append r ys h.1 hys)
+  ]
+
+pub take-step-2 : (xs : List ℕ) (i b0 b1 : ℕ)
+  → get_elem? xs i ≡ some b0
+  → get_elem? xs (i + 1) ≡ some b1
+  → take (i + 2) xs ≡ take i xs ++ (b0 ∷ (b1 ∷ []))
+take-step-2 xs i b0 b1 h0 h1 =
+  let e : i + 2 ≡ (i + 1) + 1 = omega in
+  ap (λ n. take n xs) e
+  ∙ take_next xs (i + 1) h1
+  ∙ ap (λ l. l ++ [ b1 ]) (take_next xs i h0)
+  ∙ append_assoc (take i xs) [ b0 ] [ b1 ]
+
+pub take-step-3 : (xs : List ℕ) (i b0 b1 b2 : ℕ)
+  → get_elem? xs i ≡ some b0
+  → get_elem? xs (i + 1) ≡ some b1
+  → get_elem? xs (i + 2) ≡ some b2
+  → take (i + 3) xs ≡ take i xs ++ (b0 ∷ (b1 ∷ (b2 ∷ [])))
+take-step-3 xs i b0 b1 b2 h0 h1 h2 =
+  let e : i + 3 ≡ (i + 2) + 1 = omega in
+  ap (λ n. take n xs) e
+  ∙ take_next xs (i + 2) h2
+  ∙ ap (λ l. l ++ [ b2 ]) (take-step-2 xs i b0 b1 h0 h1)
+  ∙ append_assoc (take i xs) (b0 ∷ (b1 ∷ [])) [ b2 ]
+
+pub take-step-4 : (xs : List ℕ) (i b0 b1 b2 b3 : ℕ)
+  → get_elem? xs i ≡ some b0
+  → get_elem? xs (i + 1) ≡ some b1
+  → get_elem? xs (i + 2) ≡ some b2
+  → get_elem? xs (i + 3) ≡ some b3
+  → take (i + 4) xs ≡ take i xs ++ (b0 ∷ (b1 ∷ (b2 ∷ (b3 ∷ []))))
+take-step-4 xs i b0 b1 b2 b3 h0 h1 h2 h3 =
+  let e : i + 4 ≡ (i + 3) + 1 = omega in
+  ap (λ n. take n xs) e
+  ∙ take_next xs (i + 3) h3
+  ∙ ap (λ l. l ++ [ b3 ]) (take-step-3 xs i b0 b1 b2 h0 h1 h2)
+  ∙ append_assoc (take i xs) (b0 ∷ (b1 ∷ (b2 ∷ []))) [ b3 ]
+
+pub elem_at : (xs : List ℕ) (i : ℕ) → i < length xs → (x : ℕ) × (get_elem? xs i ≡ some x)
+elem_at [] _ h = absurd (omega only h)
+elem_at (x ∷ _) zero _ = (x, refl)
+elem_at (_ ∷ xs) (suc i) h = elem_at xs i omega
+
+pub utf8_step_1 : (bs : List ℕ) (i b0 : ℕ)
+  → utf8_ok (take i bs) ≡ true
+  → get_elem? bs i ≡ some b0
+  → one b0 ≡ true
+  → utf8_ok (take (i + 1) bs) ≡ true
+utf8_step_1 bs i b0 hpre h0 hone =
+  ap utf8_ok (take_next bs i h0)
+  ∙ utf8_ok-append (take i bs) [ b0 ] hpre hone
+
+pub utf8_step_2 : (bs : List ℕ) (i b0 b1 : ℕ)
+  → utf8_ok (take i bs) ≡ true
+  → get_elem? bs i ≡ some b0
+  → get_elem? bs (i + 1) ≡ some b1
+  → two b0 b1 ≡ true
+  → utf8_ok (take (i + 2) bs) ≡ true
+utf8_step_2 bs i b0 b1 hpre h0 h1 htwo =
+  ap utf8_ok (take-step-2 bs i b0 b1 h0 h1)
+  ∙ utf8_ok-append (take i bs) (b0 ∷ (b1 ∷ [])) hpre (utf8_ok-cons2 b0 b1 [] htwo refl)
+
+pub utf8_step_3 : (bs : List ℕ) (i b0 b1 : ℕ)
+  → i + 3 ≤ length bs
+  → utf8_ok (take i bs) ≡ true
+  → get_elem? bs i ≡ some b0
+  → get_elem? bs (i + 1) ≡ some b1
+  → ((b2 : ℕ) → get_elem? bs (i + 2) ≡ some b2 → three b0 b1 b2 ≡ true)
+  → utf8_ok (take (i + 3) bs) ≡ true
+utf8_step_3 bs i b0 b1 hlen hpre h0 h1 hthree =
+  let (b2, h2) = elem_at bs (i + 2) omega in
+  ap utf8_ok (take-step-3 bs i b0 b1 b2 h0 h1 h2)
+  ∙ utf8_ok-append (take i bs) (b0 ∷ (b1 ∷ (b2 ∷ []))) hpre (utf8_ok-cons3 b0 b1 b2 [] (hthree b2 h2) refl)
+
+pub utf8_step_4 : (bs : List ℕ) (i b0 b1 : ℕ)
+  → i + 4 ≤ length bs
+  → utf8_ok (take i bs) ≡ true
+  → get_elem? bs i ≡ some b0
+  → get_elem? bs (i + 1) ≡ some b1
+  → ((b2 b3 : ℕ) → get_elem? bs (i + 2) ≡ some b2 → get_elem? bs (i + 3) ≡ some b3 → four b0 b1 b2 b3 ≡ true)
+  → utf8_ok (take (i + 4) bs) ≡ true
+utf8_step_4 bs i b0 b1 hlen hpre h0 h1 hfour =
+  let (b2, h2) = elem_at bs (i + 2) omega in
+  let (b3, h3) = elem_at bs (i + 3) omega in
+  ap utf8_ok (take-step-4 bs i b0 b1 b2 b3 h0 h1 h2 h3)
+  ∙ utf8_ok-append (take i bs) (b0 ∷ (b1 ∷ (b2 ∷ (b3 ∷ [])))) hpre (utf8_ok-cons4 b0 b1 b2 b3 [] (hfour b2 b3 h2 h3) refl)
+
+-- `no_double` snoc lemma (for `target::double_encoded`).
+
+pub no_double-snoc : (xs : List ℕ) (x : ℕ)
+  → no_double xs ≡ true
+  → (2 ≤ length xs → (a b : ℕ) → get_elem? xs (length xs - 2) ≡ some a → get_elem? xs (length xs - 1) ≡ some b → not (eqb a 37 && is_hexdig b && is_hexdig x) ≡ true)
+  → no_double (xs ++ [ x ]) ≡ true
+no_double-snoc [] _ _ _ = refl
+no_double-snoc (_ ∷ []) _ _ _ = refl
+no_double-snoc (a ∷ (b ∷ [])) x _ hlast =
+  let h : not (eqb a 37 && is_hexdig b && is_hexdig x) ≡ true = hlast omega a b refl refl in
+  grind only h
+no_double-snoc (a ∷ (b ∷ (c ∷ r))) x hnd hlast =
+  let h0 : not (eqb a 37 && is_hexdig b && is_hexdig c) ≡ true = grind only hnd in
+  let hrest : no_double (b ∷ (c ∷ r)) ≡ true = grind only hnd in
+  let ih : no_double ((b ∷ (c ∷ r)) ++ [ x ]) ≡ true =
+    no_double-snoc (b ∷ (c ∷ r)) x hrest (λ _ u v hu hv.
+      let e1 : length (a ∷ (b ∷ (c ∷ r))) - 2 ≡ suc (length (b ∷ (c ∷ r)) - 2) = omega in
+      let e2 : length (a ∷ (b ∷ (c ∷ r))) - 1 ≡ suc (length (b ∷ (c ∷ r)) - 1) = omega in
+      hlast omega u v
+        (ap (get_elem? (a ∷ (b ∷ (c ∷ r)))) e1 ∙ hu)
+        (ap (get_elem? (a ∷ (b ∷ (c ∷ r)))) e2 ∙ hv)) in
+  grind only (h0, ih)
+
+-- Canonical `Item` list lemmas (for `target::decode`).
+
+pub items_text-snoc : (its : List Item) (it : Item)
+  → items_text (its ++ [ it ]) ≡ items_text its ++ item_text it
+items_text-snoc [] it = append-nil (item_text it)
+items_text-snoc (x ∷ xs) it =
+  ap (λ r. item_text x ++ r) (items_text-snoc xs it)
+  ∙ sym (append_assoc (item_text x) (items_text xs) (item_text it))
+
+pub items_value-snoc-plain : (its : List Item) (c : ℕ)
+  → items_value (its ++ [ plain c ]) ≡ items_value its ++ [ c ]
+items_value-snoc-plain [] _ = refl
+items_value-snoc-plain (plain a ∷ xs) c = ap (λ r. a ∷ r) (items_value-snoc-plain xs c)
+items_value-snoc-plain (escaped a ∷ xs) c = ap (λ r. a ∷ r) (items_value-snoc-plain xs c)
+
+pub items_value-snoc-escaped : (its : List Item) (o : ℕ)
+  → items_value (its ++ [ escaped o ]) ≡ items_value its ++ [ o ]
+items_value-snoc-escaped [] _ = refl
+items_value-snoc-escaped (plain a ∷ xs) o = ap (λ r. a ∷ r) (items_value-snoc-escaped xs o)
+items_value-snoc-escaped (escaped a ∷ xs) o = ap (λ r. a ∷ r) (items_value-snoc-escaped xs o)
+
+pub ItemsOk-snoc : (in_path : Bool) (plain_ok : ℕ → Bool) (its : List Item) (it : Item)
+  → ItemsOk in_path plain_ok its → ItemOk in_path plain_ok it
+  → ItemsOk in_path plain_ok (its ++ [ it ])
+ItemsOk-snoc _ _ [] _ _ hit = (hit, tt)
+ItemsOk-snoc in_path plain_ok (x ∷ xs) it hxs hit = (hxs.0, ItemsOk-snoc in_path plain_ok xs it hxs.1 hit)
+
+pub Filled-snoc : (xs : List ℕ) (x : ℕ) → Filled (xs ++ [ x ])
+Filled-snoc [] _ = tt
+Filled-snoc (_ ∷ _) _ = tt
+
+pub Filled-append-right : (xs ys : List ℕ) → Filled ys → Filled (xs ++ ys)
+Filled-append-right [] _ hy = hy
+Filled-append-right (_ ∷ _) _ _ = tt
+
+-- Path canonicalization lemmas (for `target::parse_path`).
+
+pub SegmentsOk-snoc : (compat : Bool) (ss : List (List ℕ)) (s : List ℕ)
+  → SegmentsOk compat ss → Segment compat s → SegmentsOk compat (ss ++ [ s ])
+SegmentsOk-snoc _ [] _ _ hs = (hs, tt)
+SegmentsOk-snoc compat (x ∷ xs) s hxs hs = (hxs.0, SegmentsOk-snoc compat xs s hxs.1 hs)
+
+pub mk-CanonicalPath-slashed : (compat : Bool) (csegs : List (List ℕ)) (p : List ℕ)
+  → 1 ≤ length csegs → SegmentsOk compat csegs → p ≡ slashed csegs → CanonicalPath compat p
+mk-CanonicalPath-slashed _ [] _ hlen _ _ = absurd (omega only hlen)
+mk-CanonicalPath-slashed _ (s ∷ ss) _ _ hok hp = inr (s ∷ ss, tt, hok, inl hp)
+
+pub mk-CanonicalPath-trailing : (compat : Bool) (csegs : List (List ℕ)) (p : List ℕ)
+  → 1 ≤ length csegs → SegmentsOk compat csegs → compat ≡ true → p ≡ slashed csegs ++ [ 47 ] → CanonicalPath compat p
+mk-CanonicalPath-trailing _ [] _ hlen _ _ _ = absurd (omega only hlen)
+mk-CanonicalPath-trailing _ (s ∷ ss) _ _ hok hc hp = inr (s ∷ ss, tt, hok, inr (hc, hp))
+
+pub segment_plain-of-literal : (c : ℕ) → is_literal_normal c ≡ true → segment_plain c ≡ true
+segment_plain-of-literal c h = grind only h
+
+pub AllOf-segment_plain : (xs : List ℕ)
+  → AllOf is_target_char xs
+  → AllOf (λ c. not (eqb c 47)) xs
+  → AllOf (λ c. not (eqb c 63)) xs
+  → AllOf (λ c. eqb c 37 || segment_plain c) xs
+AllOf-segment_plain [] _ _ _ = tt
+AllOf-segment_plain (x ∷ xs) ht h47 h63 =
+  (grind only (ht.0, h47.0, h63.0), AllOf-segment_plain xs ht.1 h47.1 h63.1)
+
+-- Query canonicalization lemmas (for `target::parse_query`).
+
+pub ParamsOk-snoc : (compat : Bool) (ps : List Param) (p : Param)
+  → ParamsOk compat ps → CanonParamOk compat p → ParamsOk compat (ps ++ [ p ])
+ParamsOk-snoc _ [] _ _ hp = (hp, tt)
+ParamsOk-snoc compat (q ∷ qs) p hps hp = (hps.0, ParamsOk-snoc compat qs p hps.1 hp)
+
+pub names-snoc : (ps : List Param) (p : Param) → names (ps ++ [ p ]) ≡ names ps ++ [ p.0 ]
+names-snoc [] _ = refl
+names-snoc (q ∷ qs) p = ap (λ r. q.0 ∷ r) (names-snoc qs p)
+
+pub length-names : (ps : List Param) → length (names ps) ≡ length ps
+length-names [] = refl
+length-names (_ ∷ qs) = ap suc (length-names qs)
+
+pub get_elem?-names : (ps : List Param) (i : ℕ) (m : List ℕ)
+  → get_elem? (names ps) i ≡ some m
+  → (p : Param) × (get_elem? ps i ≡ some p) × (p.0 ≡ m)
+get_elem?-names [] zero _ h = absurd (grind only h)
+get_elem?-names [] (suc _) _ h = absurd (grind only h)
+get_elem?-names (q ∷ _) zero m h = (q, refl, grind only h)
+get_elem?-names (_ ∷ qs) (suc i) m h = get_elem?-names qs i m h
+
+Distinct-cons-snoc : (n : List ℕ) (ns : List (List ℕ)) (x : List ℕ)
+  → Distinct (n ∷ ns)
+  → (n ≢ x)
+  → ((i : ℕ) (m : List ℕ) → get_elem? ns i ≡ some m → m ≢ x)
+  → Distinct (n ∷ (ns ++ [ x ]))
+Distinct-cons-snoc _ [] _ _ hnx _ = ((hnx, tt), (tt, tt))
+Distinct-cons-snoc n (m ∷ ms) x h hnx hnot =
+  let ih_n = Distinct-cons-snoc n ms x (h.0.1, h.1.1) hnx (λ i m' hm'. hnot (suc i) m' hm') in
+  let ih_m = Distinct-cons-snoc m ms x h.1 (hnot 0 m refl) (λ i m' hm'. hnot (suc i) m' hm') in
+  ((h.0.0, ih_n.0), ih_m)
+
+pub Distinct-snoc : (ns : List (List ℕ)) (x : List ℕ)
+  → Distinct ns
+  → ((i : ℕ) (m : List ℕ) → get_elem? ns i ≡ some m → m ≢ x)
+  → Distinct (ns ++ [ x ])
+Distinct-snoc [] _ _ _ = (tt, tt)
+Distinct-snoc (n ∷ ns) x h hnot =
+  Distinct-cons-snoc n ns x h (hnot 0 n refl) (λ i m hm. hnot (suc i) m hm)
+
+pub joined_params-snoc-empty : (p : Param) → joined_params [ p ] ≡ param_text p
+joined_params-snoc-empty p = append-nil (param_text p)
+
+pub joined_params-snoc-nonempty : (ps : List Param) (p : Param)
+  → 1 ≤ length ps → joined_params (ps ++ [ p ]) ≡ joined_params ps ++ (38 ∷ param_text p)
+joined_params-snoc-nonempty [] _ hlen = absurd (omega only hlen)
+joined_params-snoc-nonempty (q ∷ qs) p _ =
+  ap (λ r. param_text q ++ r) (more_params-snoc qs p)
+  ∙ sym (append_assoc (param_text q) (more_params qs) (38 ∷ param_text p))
+
+pub nil-of-length-zero : {A : Type 0} → (xs : List A) → length xs ≡ 0 → xs ≡ []
+nil-of-length-zero [] _ = refl
+nil-of-length-zero (_ ∷ _) h = absurd (omega only h)
+
+pub mk-CanonicalQuery : (compat : Bool) (cps : List Param) (q : List ℕ)
+  → 1 ≤ length cps
+  → ParamsOk compat cps
+  → ((compat ≡ true) ⊎ Distinct (names cps))
+  → q ≡ joined_params cps
+  → CanonicalQuery compat q
+mk-CanonicalQuery _ [] _ hlen _ _ _ = absurd (omega only hlen)
+mk-CanonicalQuery _ (p ∷ ps) _ _ hok hdist hq = (p ∷ ps, tt, hok, hdist, hq)
+
+pub value_plain-of-literal : (c : ℕ) → is_literal_normal c ≡ true → value_plain c ≡ true
+value_plain-of-literal c h = grind only h
+
+pub AllOf-value_plain : (xs : List ℕ)
+  → AllOf is_target_char xs
+  → AllOf (λ c. not (eqb c 38)) xs
+  → AllOf (λ c. eqb c 37 || value_plain c) xs
+AllOf-value_plain [] _ _ = tt
+AllOf-value_plain (x ∷ xs) ht h38 =
+  (grind only (ht.0, h38.0), AllOf-value_plain xs ht.1 h38.1)

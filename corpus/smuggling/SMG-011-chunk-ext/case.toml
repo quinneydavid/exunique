@@ -1,0 +1,8 @@
+id     = "SMG-011"
+title  = "Chunk extension rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "chunk_ext"
+refs   = ["CWE-444", "RFC 9112 §7.1.1"]
+tags   = ["smuggling", "framing", "chunked"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n0\r\n\r\n'

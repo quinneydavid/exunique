@@ -1,0 +1,269 @@
+-- Lemmas for proving body::read, body::extensions, and body::chunked against Grammar.Body.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.safereq_core.crate.proofs.Fields use slice-cons, slice-singleton, slice-split
+from Rattle.safereq_core.crate.proofs.Head use get_elem?-drop, slice-empty, slice-step
+from Rattle.safereq_core.specs.Code use slice
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllOf, CR, Chunk, ChunkOk, ExtOk, Filled, LF, StartsIn, chunks_data, chunks_text,
+  ext_wf, hex_digit, hex_from, is_hexdig, is_tchar
+from Rattle.safereq_core.specs.Helpers use chunks_prefix
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-drop, length-take, take, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- General `AllOf` and `slice` lemmas.
+
+pub AllOf-append : (p : ℕ → Bool) (xs ys : List ℕ) → AllOf p xs → AllOf p ys → AllOf p (xs ++ ys)
+AllOf-append p [] ys _ hys = hys
+AllOf-append p (x ∷ xs) ys hxs hys = (hxs.0, AllOf-append p xs ys hxs.1 hys)
+
+pub AllOf-mono : (p q : ℕ → Bool) (xs : List ℕ) → ((x : ℕ) → p x ≡ true → q x ≡ true) → AllOf p xs → AllOf q xs
+AllOf-mono p q [] _ _ = tt
+AllOf-mono p q (x ∷ xs) himp h = (himp x h.0, AllOf-mono p q xs himp h.1)
+
+pub AllOf-get_elem? : (p : ℕ → Bool) (xs : List ℕ) (i x : ℕ)
+  → AllOf p xs → get_elem? xs i ≡ some x → p x ≡ true
+AllOf-get_elem? p [] i x _ hget = absurd (grind only hget)
+AllOf-get_elem? p (y ∷ ys) zero x hall hget = grind only (hall.0, hget)
+AllOf-get_elem? p (y ∷ ys) (suc j) x hall hget = AllOf-get_elem? p ys j x hall.1 hget
+
+pub AllOf-slice-at : (p : ℕ → Bool) (xs : List ℕ) (s e k x : ℕ)
+  → s ≤ k → k < e → AllOf p (slice xs s e) → get_elem? xs k ≡ some x → p x ≡ true
+AllOf-slice-at p xs s e k x hsk hke hall hget =
+  let hk : k < length xs = at_bound xs k hget in
+  let hsk_len : s + (k - s) < length xs = omega (hsk, hk) in
+  let hks_lt : k - s < e - s = omega (hsk, hke) in
+  let hslice_get : get_elem? (slice xs s e) (k - s) ≡ some x =
+    at_take (drop s xs) (e - s) (k - s) hks_lt
+    ∙ get_elem?-drop xs s (k - s) hsk_len
+    ∙ ap (get_elem? xs) omega
+    ∙ hget in
+  AllOf-get_elem? p (slice xs s e) (k - s) x hall hslice_get
+
+pub slice-length : (xs : List ℕ) (s e : ℕ) → s ≤ e → e ≤ length xs → length (slice xs s e) ≡ e - s
+slice-length xs s e hse he = grind (length-take, length-drop)
+
+pub slice-to-end : (xs : List ℕ) (s e : ℕ) → length xs ≤ e → slice xs s e ≡ drop s xs
+slice-to-end xs s e he =
+  take_of_length-le (drop s xs) (omega (length-drop s xs, he))
+
+-- `ExtOk` lemmas.
+
+abbrev pub ext_wf_go : ℕ → List ℕ → Bool
+ext_wf_go st [] = eqb st 0 || eqb st 2 || eqb st 4
+ext_wf_go st (x ∷ xs) =
+  cond (eqb st 0) (eqb x 59 && ext_wf_go 1 xs)
+  (cond (eqb st 1 || eqb st 3) (is_tchar x && ext_wf_go (st + 1) xs)
+  (cond (eqb st 2) ((is_tchar x && ext_wf_go 2 xs) || (eqb x 59 && ext_wf_go 1 xs) || (eqb x 61 && ext_wf_go 3 xs))
+  ((is_tchar x && ext_wf_go 4 xs) || (eqb x 59 && ext_wf_go 1 xs))))
+
+pub ext_wf-eq : (ext : List ℕ) → ext_wf ext ≡ ext_wf_go 0 ext
+ext_wf-eq ext = aux 0 ext
+  where
+    go : ℕ → List ℕ → Bool
+    go st [] = eqb st 0 || eqb st 2 || eqb st 4
+    go st (x ∷ xs) =
+      cond (eqb st 0) (eqb x 59 && go 1 xs)
+      (cond (eqb st 1 || eqb st 3) (is_tchar x && go (st + 1) xs)
+      (cond (eqb st 2) ((is_tchar x && go 2 xs) || (eqb x 59 && go 1 xs) || (eqb x 61 && go 3 xs))
+      ((is_tchar x && go 4 xs) || (eqb x 59 && go 1 xs))))
+    aux : (st : ℕ) (xs : List ℕ) → go st xs ≡ ext_wf_go st xs
+    aux st [] = refl
+    aux st (x ∷ xs) =
+      grind only (aux 1 xs, aux (st + 1) xs, aux 2 xs, aux 3 xs, aux 4 xs)
+
+pub ext_wf_go-append : (st : ℕ) (a b : List ℕ)
+  → ext_wf_go st a ≡ true → ext_wf_go 0 b ≡ true → ext_wf_go st (a ++ b) ≡ true
+ext_wf_go-append st [] [] ha _ = ha
+ext_wf_go-append st [] (y ∷ ys) ha hb = grind only (ha, hb)
+ext_wf_go-append st (x ∷ xs) b ha hb =
+  let ih1 = ext_wf_go-append 1 xs b in
+  let ihs = ext_wf_go-append (st + 1) xs b in
+  let ih2 = ext_wf_go-append 2 xs b in
+  let ih3 = ext_wf_go-append 3 xs b in
+  let ih4 = ext_wf_go-append 4 xs b in
+  grind only (ha, hb, ih1, ihs, ih2, ih3, ih4)
+
+ext_wf_go-tchars-end : (st : ℕ) (xs rest : List ℕ)
+  → ((st ≡ 2) ⊎ (st ≡ 4))
+  → AllOf is_tchar xs → ext_wf_go st rest ≡ true → ext_wf_go st (xs ++ rest) ≡ true
+ext_wf_go-tchars-end st [] rest _ _ hrest = hrest
+ext_wf_go-tchars-end st (x ∷ xs) rest hst hall hrest =
+  let ih = ext_wf_go-tchars-end st xs rest hst hall.1 hrest in
+  elim hst [ inl h2 ↦ grind only (h2, hall.0, ih) | inr h4 ↦ grind only (h4, hall.0, ih) ]
+
+pub ExtOk-empty : (compat : Bool) → ExtOk compat []
+ExtOk-empty false = refl
+ExtOk-empty true = (tt, tt, refl)
+
+pub ExtOk-append : (a b : List ℕ) → ExtOk true a → ExtOk true b → ExtOk true (a ++ b)
+ExtOk-append [] b _ hb = hb
+ExtOk-append (x ∷ xs) b ha hb =
+  let hwf : ext_wf ((x ∷ xs) ++ b) ≡ true =
+    ext_wf-eq ((x ∷ xs) ++ b)
+    ∙ ext_wf_go-append 0 (x ∷ xs) b (sym (ext_wf-eq (x ∷ xs)) ∙ ha.2) (sym (ext_wf-eq b) ∙ hb.2) in
+  (ha.0, (ha.1.0, AllOf-append (λ z. is_tchar z || eqb z 59 || eqb z 61) xs b ha.1.1 hb.1), hwf)
+
+pub tchar-to-ext-char : (xs : List ℕ)
+  → AllOf is_tchar xs → AllOf (λ z. is_tchar z || eqb z 59 || eqb z 61) xs
+tchar-to-ext-char xs = AllOf-mono is_tchar (λ z. is_tchar z || eqb z 59 || eqb z 61) xs (λ x hx. grind only hx)
+
+pub ExtOk-name : (name : List ℕ) → Filled name → AllOf is_tchar name → ExtOk true (59 ∷ name)
+ExtOk-name [] hf _ = absurd hf
+ExtOk-name (c ∷ cs) _ hall =
+  let h2 : ext_wf_go 2 (cs ++ []) ≡ true = ext_wf_go-tchars-end 2 cs [] (inl refl) hall.1 refl in
+  let h2' : ext_wf_go 2 cs ≡ true = ap (ext_wf_go 2) (sym (append-nil cs)) ∙ h2 in
+  let hwf : ext_wf (59 ∷ (c ∷ cs)) ≡ true =
+    ext_wf-eq (59 ∷ (c ∷ cs)) ∙ grind only (hall.0, h2') in
+  (refl, (grind, tchar-to-ext-char (c ∷ cs) hall), hwf)
+
+pub ExtOk-name-val : (name val : List ℕ)
+  → Filled name → AllOf is_tchar name → Filled val → AllOf is_tchar val
+  → ExtOk true (59 ∷ (name ++ (61 ∷ val)))
+ExtOk-name-val [] _ hfn _ _ _ = absurd hfn
+ExtOk-name-val _ [] _ _ hfv _ = absurd hfv
+ExtOk-name-val (c ∷ cs) (v ∷ vs) _ hn _ hv =
+  let h4 : ext_wf_go 4 (vs ++ []) ≡ true = ext_wf_go-tchars-end 4 vs [] (inr refl) hv.1 refl in
+  let h4' : ext_wf_go 4 vs ≡ true = ap (ext_wf_go 4) (sym (append-nil vs)) ∙ h4 in
+  let h61 : ext_wf_go 2 (61 ∷ (v ∷ vs)) ≡ true = grind only (hv.0, h4') in
+  let h2 : ext_wf_go 2 (cs ++ (61 ∷ (v ∷ vs))) ≡ true =
+    ext_wf_go-tchars-end 2 cs (61 ∷ (v ∷ vs)) (inl refl) hn.1 h61 in
+  let hwf : ext_wf (59 ∷ (c ∷ (cs ++ (61 ∷ (v ∷ vs))))) ≡ true =
+    ext_wf-eq (59 ∷ (c ∷ (cs ++ (61 ∷ (v ∷ vs))))) ∙ grind only (hn.0, h2) in
+  let hall : AllOf (λ z. is_tchar z || eqb z 59 || eqb z 61) ((c ∷ cs) ++ (61 ∷ (v ∷ vs))) =
+    AllOf-append (λ z. is_tchar z || eqb z 59 || eqb z 61) (c ∷ cs) (61 ∷ (v ∷ vs))
+      (tchar-to-ext-char (c ∷ cs) hn) (grind, tchar-to-ext-char (v ∷ vs) hv) in
+  (refl, (grind, hall), hwf)
+
+-- `hex_from` lemmas.
+
+pub hex_from-append : (acc : ℕ) (xs ys : List ℕ)
+  → hex_from acc (xs ++ ys) ≡ hex_from (hex_from acc xs) ys
+hex_from-append acc [] ys = refl
+hex_from-append acc (x ∷ xs) ys = hex_from-append (acc * 16 + hex_digit x) xs ys
+
+pub hex_digit-pos : (x : ℕ) → is_hexdig x ≡ true → (x ≡ 48 → ⊥) → 0 < hex_digit x
+hex_digit-pos x hx hne = grind
+
+pub hex_from-pos : (acc : ℕ) (xs : List ℕ) → 0 < acc → 0 < hex_from acc xs
+hex_from-pos acc [] hacc = hacc
+hex_from-pos acc (x ∷ xs) hacc = hex_from-pos (acc * 16 + hex_digit x) xs omega
+
+pub hex_from-zero-first : (x : ℕ) (xs : List ℕ)
+  → is_hexdig x ≡ true → hex_from 0 (x ∷ xs) ≡ 0 → x ≡ 48
+hex_from-zero-first x xs hx hz =
+  let cases : (x ≡ 48) ⊎ (x ≡ 48 → ⊥) = omega in
+  elim cases [
+    inl eq ↦ eq
+  | inr hne ↦
+      let hpos : 0 < hex_from (0 * 16 + hex_digit x) xs =
+        hex_from-pos (0 * 16 + hex_digit x) xs (omega (hex_digit-pos x hx hne)) in
+      absurd (omega (hpos, hz))
+  ]
+
+-- `chunks_prefix`, `chunks_text`, `chunks_data`, and `AllChunks` lemmas.
+
+pub chunks_text-eq-prefix : (cs : List Chunk) (le : List ℕ)
+  → chunks_text cs le ≡ chunks_prefix cs ++ (48 ∷ (le ++ (CR ∷ LF ∷ CR ∷ LF ∷ [])))
+chunks_text-eq-prefix [] le = refl
+chunks_text-eq-prefix ((sz, ext, oct) ∷ cs) le =
+  let tail = 48 ∷ (le ++ (CR ∷ LF ∷ CR ∷ LF ∷ [])) in
+  ap (λ r. sz ++ (ext ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ r))))) (chunks_text-eq-prefix cs le)
+  ∙ ap (λ r. sz ++ (ext ++ (CR ∷ LF ∷ r))) (sym (append_assoc oct (CR ∷ LF ∷ chunks_prefix cs) tail))
+  ∙ ap (λ r. sz ++ r) (sym (append_assoc ext (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_prefix cs))) tail))
+  ∙ sym (append_assoc sz (ext ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_prefix cs)))) tail)
+
+pub chunks_prefix-append : (a b : List Chunk)
+  → chunks_prefix (a ++ b) ≡ chunks_prefix a ++ chunks_prefix b
+chunks_prefix-append [] b = refl
+chunks_prefix-append ((sz, ext, oct) ∷ cs) b =
+  ap (λ r. sz ++ (ext ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ r))))) (chunks_prefix-append cs b)
+  ∙ ap (λ r. sz ++ (ext ++ (CR ∷ LF ∷ r))) (sym (append_assoc oct (CR ∷ LF ∷ chunks_prefix cs) (chunks_prefix b)))
+  ∙ ap (λ r. sz ++ r) (sym (append_assoc ext (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_prefix cs))) (chunks_prefix b)))
+  ∙ sym (append_assoc sz (ext ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_prefix cs)))) (chunks_prefix b))
+
+pub chunks_data-append : (a b : List Chunk)
+  → chunks_data (a ++ b) ≡ chunks_data a ++ chunks_data b
+chunks_data-append [] b = refl
+chunks_data-append ((_, _, oct) ∷ cs) b =
+  ap (λ r. oct ++ r) (chunks_data-append cs b)
+  ∙ sym (append_assoc oct (chunks_data cs) (chunks_data b))
+
+pub chunks_data-snoc : (cs : List Chunk) (sz ext oct : List ℕ)
+  → chunks_data (cs ++ [ (sz, ext, oct) ]) ≡ chunks_data cs ++ oct
+chunks_data-snoc cs sz ext oct =
+  chunks_data-append cs [ (sz, ext, oct) ]
+  ∙ ap (λ r. chunks_data cs ++ r) (append-nil oct)
+
+pub AllChunks-snoc : (compat : Bool) (cs : List Chunk) (c : Chunk)
+  → AllChunks compat cs → ChunkOk compat c → AllChunks compat (cs ++ [ c ])
+AllChunks-snoc compat [] c _ hc = (hc, tt)
+AllChunks-snoc compat (x ∷ xs) c hcs hc = (hcs.0, AllChunks-snoc compat xs c hcs.1 hc)
+
+-- CRLF and chunk-splitting slice lemmas.
+
+pub slice-crlf : (xs : List ℕ) (p : ℕ)
+  → get_elem? xs p ≡ some 13 → get_elem? xs (p + 1) ≡ some 10
+  → slice xs p (p + 2) ≡ 13 ∷ 10 ∷ []
+slice-crlf xs p h13 h10 =
+  let e : p + 2 ≡ (p + 1) + 1 = omega in
+  ap (slice xs p) e
+  ∙ slice-step xs p (p + 1) 10 omega h10
+  ∙ ap (λ l. l ++ [ 10 ]) (slice-singleton xs p 13 h13)
+
+pub slice-chunk-step : (xs : List ℕ) (start ds p_hex p_ext p_data p_end p_next : ℕ)
+  → start ≤ ds → ds ≤ p_hex → p_hex ≤ p_ext
+  → p_data ≡ p_ext + 2
+  → p_data ≤ p_end
+  → p_next ≡ p_end + 2
+  → get_elem? xs p_ext ≡ some 13 → get_elem? xs (p_ext + 1) ≡ some 10
+  → get_elem? xs p_end ≡ some 13 → get_elem? xs (p_end + 1) ≡ some 10
+  → slice xs start p_next
+    ≡ slice xs start ds ++ (slice xs ds p_hex ++ (slice xs p_hex p_ext ++ (CR ∷ LF ∷ (slice xs p_data p_end ++ (CR ∷ LF ∷ [])))))
+slice-chunk-step xs start ds p_hex p_ext p_data p_end p_next hsd hdh hhe hd hde hn h13a h10a h13b h10b =
+  let hcr1 : slice xs p_ext p_data ≡ CR ∷ LF ∷ [] =
+    ap (slice xs p_ext) hd ∙ slice-crlf xs p_ext h13a h10a in
+  let hcr2 : slice xs p_end p_next ≡ CR ∷ LF ∷ [] =
+    ap (slice xs p_end) hn ∙ slice-crlf xs p_end h13b h10b in
+  let s4 : slice xs p_data p_next ≡ slice xs p_data p_end ++ (CR ∷ LF ∷ []) =
+    slice-split xs p_data p_end p_next hde omega ∙ ap (λ r. slice xs p_data p_end ++ r) hcr2 in
+  let s3 : slice xs p_ext p_next ≡ CR ∷ LF ∷ (slice xs p_data p_end ++ (CR ∷ LF ∷ [])) =
+    slice-split xs p_ext p_data p_next omega omega
+    ∙ ap (λ l. l ++ slice xs p_data p_next) hcr1
+    ∙ ap (λ r. CR ∷ LF ∷ r) s4 in
+  let s2 : slice xs p_hex p_next ≡ slice xs p_hex p_ext ++ (CR ∷ LF ∷ (slice xs p_data p_end ++ (CR ∷ LF ∷ []))) =
+    slice-split xs p_hex p_ext p_next hhe omega ∙ ap (λ r. slice xs p_hex p_ext ++ r) s3 in
+  let s1 : slice xs ds p_next ≡ slice xs ds p_hex ++ (slice xs p_hex p_ext ++ (CR ∷ LF ∷ (slice xs p_data p_end ++ (CR ∷ LF ∷ [])))) =
+    slice-split xs ds p_hex p_next hdh omega ∙ ap (λ r. slice xs ds p_hex ++ r) s2 in
+  slice-split xs start ds p_next hsd omega ∙ ap (λ r. slice xs start ds ++ r) s1
+
+pub drop-final-chunk : (xs : List ℕ) (start ds p_hex p_ext p_1 p_2 : ℕ)
+  → start ≤ ds → p_hex ≡ ds + 1 → p_hex ≤ p_ext
+  → p_1 ≡ p_ext + 2 → p_2 ≡ p_1 + 2 → length xs ≤ p_2
+  → get_elem? xs ds ≡ some 48
+  → get_elem? xs p_ext ≡ some 13 → get_elem? xs (p_ext + 1) ≡ some 10
+  → get_elem? xs p_1 ≡ some 13 → get_elem? xs (p_1 + 1) ≡ some 10
+  → drop start xs ≡ slice xs start ds ++ (48 ∷ (slice xs p_hex p_ext ++ (CR ∷ LF ∷ CR ∷ LF ∷ [])))
+drop-final-chunk xs start ds p_hex p_ext p_1 p_2 hsd hhex hhe h1 h2 hlen h48 h13a h10a h13b h10b =
+  let hcr1 : slice xs p_ext p_1 ≡ CR ∷ LF ∷ [] =
+    ap (slice xs p_ext) h1 ∙ slice-crlf xs p_ext h13a h10a in
+  let hcr2 : slice xs p_1 p_2 ≡ CR ∷ LF ∷ [] =
+    ap (slice xs p_1) h2 ∙ slice-crlf xs p_1 h13b h10b in
+  let s3 : slice xs p_ext p_2 ≡ CR ∷ LF ∷ CR ∷ LF ∷ [] =
+    slice-split xs p_ext p_1 p_2 omega omega
+    ∙ ap (λ l. l ++ slice xs p_1 p_2) hcr1
+    ∙ ap (λ r. CR ∷ LF ∷ r) hcr2 in
+  let s2 : slice xs p_hex p_2 ≡ slice xs p_hex p_ext ++ (CR ∷ LF ∷ CR ∷ LF ∷ []) =
+    slice-split xs p_hex p_ext p_2 hhe omega ∙ ap (λ r. slice xs p_hex p_ext ++ r) s3 in
+  let s1 : slice xs ds p_2 ≡ 48 ∷ (slice xs p_hex p_ext ++ (CR ∷ LF ∷ CR ∷ LF ∷ [])) =
+    slice-cons xs ds p_2 48 omega h48
+    ∙ ap (λ n. 48 ∷ slice xs n p_2) (sym hhex)
+    ∙ ap (λ r. 48 ∷ r) s2 in
+  sym (slice-to-end xs start p_2 hlen)
+  ∙ slice-split xs start ds p_2 hsd omega
+  ∙ ap (λ r. slice xs start ds ++ r) s1

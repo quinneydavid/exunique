@@ -1,0 +1,158 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- From Rattle's tests/programs/noting (crate name changed).
+
+-- The methods of `Noting`, whose members are those of `PerThread`.
+from RattleGenerated.Prelude use ThisTarget
+mod Methods {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.bump.contracts {𝓁} as bump
+from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use asking_fallibly
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Static {𝓁} use after_self, with_self
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, calls_down, finding, naming_size, nth_number, scalars, starred_result, the_callee,
+    with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+use Rattle.allocbound.contracts {𝓁} as contracts
+use Rattle.allocbound.crate.contracts {𝓁} as own
+use Rattle.allocbound.crate.goals {𝓁} as goals
+use Rattle.allocbound.crate.src
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleLanguage.Value use Value
+from RattleOwnership.Model use left_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use a_usize, first_value
+from RattleSep.Obtaining use learn
+from RattleSep.Statements.Known use nothing_known
+from RattleSep.Statements.Steps {𝓁} use returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Lifetime use meet_left, ⊑_meet
+from RattleTypes.Observing use observed_possible
+from RattleTyping.Givens use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use refl
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub impl-Allocator-for-Noting-allocate-by_hand : goals.impl-Allocator-for-Noting-allocate
+  impl-Allocator-for-Noting-allocate-by_hand G B x uses met _ =
+      let has = use_among G B.callees goals.impl-Allocator-for-Noting-allocate-uses uses in
+      implementing_listed src.impl-Allocator-for-Noting-allocate []
+        contracts.impl-Allocator-for-Noting-allocate-contract none B x nothing_known refl refl
+        λ allocates g τ t lasts suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let size = nth_number g.0.models 1
+          let align = nth_number g.0.models 2
+          let κ = g.0.ghost.0 0
+          let in_use = ⊑_meet (⊑_trans lasts (meet_left _ _)) ⊑_static
+          let allocate = bump.impl-Allocator-for-PerThread-allocate-contract
+          have [ "pre" ] [ "arguments", "requires", "_" ] itself
+          have [ "arguments" ] [ "self", "arguments" ] itself
+          _ ← naming_size _ _ G 1 "arguments" refl
+          _ ← naming_size _ _ G 2 "arguments" refl
+          asked ← learn [ "requires" ] (observed_possible _)
+          _ ←
+              invoking τ t
+                (the_callee G B own.note-contract (record {})
+                  (has (calls_function own.note-contract) refl) (finding G B met))
+                (scalars [ a_usize size ]) [] "_" refl ⊑_static (passed_on B t _ suits)
+                (calls_down B 1)
+                (and_scalar G _ (a_usize size) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          inner ←
+              invoking τ t
+                (the_callee G B own.impl-Noting-inner-contract (record {})
+                  (has (calls_function own.impl-Noting-inner-contract) refl) (tt, tt))
+                (with_self κ (left_of g.0.models) (first_value g.0.values) []) [ "self" ] "inner"
+                refl in_use (passed_on B t _ suits) (calls_down B 1)
+                (alone ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          m ← obtain "inner" itself
+          _ ←
+              invoking τ t
+                (the_callee G B allocate (record {})
+                  (has (calls_function allocate) refl) (tt, tt))
+                (with_self κ m inner [ a_usize size, a_usize align ]) [ "inner" ] "answer" refl
+                in_use (passed_on B t _ suits) (calls_down B 1)
+                (first _
+                  ⨾ alone
+                  ⨾ after_self _ _
+                      (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself))
+                      λ _. asking_fallibly refl B.wanted asked.1.0)
+          returning refl
+          leaving [ "answer" ] refl itself
+
+  pub impl-Allocator-for-Noting-deallocate-by_hand : goals.impl-Allocator-for-Noting-deallocate
+  impl-Allocator-for-Noting-deallocate-by_hand G B x uses met _ =
+      let has = use_among G B.callees goals.impl-Allocator-for-Noting-deallocate-uses uses in
+      implementing_listed src.impl-Allocator-for-Noting-deallocate []
+        contracts.impl-Allocator-for-Noting-deallocate-contract none B x nothing_known refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let size = nth_number g.0.models 2
+          have [ "pre" ] [ "arguments", "_" ] (mono (second _ ⨾ second _) itself)
+          _ ← naming_size _ _ G 2 "arguments" refl
+          _ ←
+              invoking τ t
+                (the_callee G B own.note-contract (record {})
+                  (has (calls_function own.note-contract) refl) (finding G B met))
+                (scalars [ a_usize size ]) [] "_" refl ⊑_static (passed_on B t _ suits)
+                (calls_down B 1)
+                (and_scalar G _ (a_usize size) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)
+
+  pub impl-Allocator-for-Noting-allocate_zeroed-by_hand : goals.impl-Allocator-for-Noting-allocate_zeroed
+  impl-Allocator-for-Noting-allocate_zeroed-by_hand G B x uses met _ =
+      let has = use_among G B.callees goals.impl-Allocator-for-Noting-allocate_zeroed-uses uses in
+      implementing_listed src.impl-Allocator-for-Noting-allocate_zeroed []
+        contracts.impl-Allocator-for-Noting-allocate_zeroed-contract none B x nothing_known refl refl
+        λ allocates g τ t lasts suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let size = nth_number g.0.models 1
+          let align = nth_number g.0.models 2
+          let κ = g.0.ghost.0 0
+          let in_use = ⊑_meet (⊑_trans lasts (meet_left _ _)) ⊑_static
+          let allocate = bump.impl-Allocator-for-PerThread-allocate_zeroed-contract
+          have [ "pre" ] [ "arguments", "requires", "_" ] itself
+          have [ "arguments" ] [ "self", "arguments" ] itself
+          _ ← naming_size _ _ G 1 "arguments" refl
+          _ ← naming_size _ _ G 2 "arguments" refl
+          asked ← learn [ "requires" ] (observed_possible _)
+          _ ←
+              invoking τ t
+                (the_callee G B own.note-contract (record {})
+                  (has (calls_function own.note-contract) refl) (finding G B met))
+                (scalars [ a_usize size ]) [] "_" refl ⊑_static (passed_on B t _ suits)
+                (calls_down B 1)
+                (and_scalar G _ (a_usize size) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          inner ←
+              invoking τ t
+                (the_callee G B own.impl-Noting-inner-contract (record {})
+                  (has (calls_function own.impl-Noting-inner-contract) refl) (tt, tt))
+                (with_self κ (left_of g.0.models) (first_value g.0.values) []) [ "self" ] "inner"
+                refl in_use (passed_on B t _ suits) (calls_down B 1)
+                (alone ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          m ← obtain "inner" itself
+          _ ←
+              invoking τ t
+                (the_callee G B allocate (record {})
+                  (has (calls_function allocate) refl) (tt, tt))
+                (with_self κ m inner [ a_usize size, a_usize align ]) [ "inner" ] "answer" refl
+                in_use (passed_on B t _ suits) (calls_down B 1)
+                (first _
+                  ⨾ alone
+                  ⨾ after_self _ _
+                      (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself))
+                      λ _. asking_fallibly refl B.wanted asked.1.0)
+          returning refl
+          leaving [ "answer" ] refl itself

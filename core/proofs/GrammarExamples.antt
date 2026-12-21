@@ -1,0 +1,155 @@
+-- The grammar is not empty: concrete requests it accepts, with their parses.
+from Prim.Native.Nat use ℕ
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+from Rattle.safereq_core.specs.Canonical use canonical, decimal
+from Rattle.safereq_core.specs.Host use CanonicalHost
+from Rattle.safereq_core.specs.Target use CanonicalPath, CanonicalQuery, plain, escaped
+from Rattle.safereq_core.specs.Accepts use decode, encoded_ok, escapes_ok, normalize, path_ok
+from std.Logic use inl, inr
+from Prim.Native.Nat use suc, zero
+from Rattle.safereq_core.specs.Grammar use ext_wf, Syntax, Parse, Target, origin, no_body, framing, refused, chunked, length_of, Framing
+
+-- "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+abbrev pub get_root : List ℕ
+get_root = 71 ∷ 69 ∷ 84 ∷ 32 ∷ 47 ∷ 32 ∷ 72 ∷ 84 ∷ 84 ∷ 80 ∷ 47 ∷ 49 ∷ 46 ∷ 49 ∷ 13 ∷ 10
+  ∷ 72 ∷ 111 ∷ 115 ∷ 116 ∷ 58 ∷ 32 ∷ 97 ∷ 13 ∷ 10 ∷ 13 ∷ 10 ∷ []
+
+abbrev pub get_root_parse : Parse
+get_root_parse = record {
+  method = 71 ∷ 69 ∷ 84 ∷ [];
+  target = record { form = origin; segments = [] ∷ []; query = none };
+  fields = (72 ∷ 111 ∷ 115 ∷ 116 ∷ [], 97 ∷ []) ∷ [];
+  body = [];
+}
+
+pub get_root_accepted : Syntax false get_root get_root_parse
+get_root_accepted =
+  ( 71 ∷ 69 ∷ 84 ∷ 32 ∷ 47 ∷ 32 ∷ 72 ∷ 84 ∷ 84 ∷ 80 ∷ 47 ∷ 49 ∷ 46 ∷ 49 ∷ []
+  , (72 ∷ 111 ∷ 115 ∷ 116 ∷ 58 ∷ 32 ∷ 97 ∷ []) ∷ []
+  , []
+  , search
+  , (47 ∷ [], tt, search, search, refl)
+  , ((32 ∷ [], [], tt, search, search, search, search, refl), tt)
+  , (refl, refl) )
+
+-- "Content-Length: 5" and "Transfer-Encoding: chunked" together frame nothing (§A5.5, cl_and_te).
+pub cl_and_te_refused : framing (
+    (67 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 76 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ [], 53 ∷ [])
+  ∷ (84 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 45 ∷ 69 ∷ 110 ∷ 99 ∷ 111 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ [],
+       99 ∷ 104 ∷ 117 ∷ 110 ∷ 107 ∷ 101 ∷ 100 ∷ [])
+  ∷ []) ≡ refused
+cl_and_te_refused = refl
+
+-- An unrelated field ("TE: \0") frames no body.
+pub te_upper_chunked : framing ((84 ∷ 69 ∷ [], 0 ∷ []) ∷ []) ≡ Framing.no_body
+te_upper_chunked = refl
+
+-- Two Content-Length fields, even equal ones, are refused.
+pub two_cl_refused : framing (
+    (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ [], 53 ∷ [])
+  ∷ (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ [], 53 ∷ [])
+  ∷ []) ≡ refused
+two_cl_refused = refl
+
+-- "content-length: 05" is refused (leading zero), "content-length: 42" is 42.
+pub cl_42 : framing ((99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ [], 52 ∷ 50 ∷ []) ∷ []) ≡ length_of 42
+cl_42 = refl
+pub cl_leading_zero : framing ((99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ [], 48 ∷ 53 ∷ []) ∷ []) ≡ refused
+cl_leading_zero = refl
+
+-- "Transfer-Encoding: CHUNKED" is chunked (case-insensitive); "chunked, identity" is refused.
+pub te_upper : framing ((84 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 45 ∷ 69 ∷ 110 ∷ 99 ∷ 111 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ [],
+    67 ∷ 72 ∷ 85 ∷ 78 ∷ 75 ∷ 69 ∷ 68 ∷ []) ∷ []) ≡ chunked
+te_upper = refl
+pub te_list_refused : framing ((84 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 45 ∷ 69 ∷ 110 ∷ 99 ∷ 111 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ [],
+    99 ∷ 104 ∷ 117 ∷ 110 ∷ 107 ∷ 101 ∷ 100 ∷ 44 ∷ 32 ∷ 105 ∷ 100 ∷ 101 ∷ 110 ∷ 116 ∷ 105 ∷ 116 ∷ 121 ∷ []) ∷ []) ≡ refused
+te_list_refused = refl
+
+-- §A6 on a concrete view: "POST /a?x=1 HTTP/1.1\r\nhost: h\r\nk: v\r\ncontent-length: 12\r\n\r\n" then the body.
+pub canonical_example : canonical (80 ∷ 79 ∷ 83 ∷ 84 ∷ []) (47 ∷ 97 ∷ []) (some (120 ∷ 61 ∷ 49 ∷ [])) (104 ∷ [])
+    ((107 ∷ [], 118 ∷ []) ∷ []) true (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ [])
+  ≡ 80 ∷ 79 ∷ 83 ∷ 84 ∷ 32 ∷ 47 ∷ 97 ∷ 63 ∷ 120 ∷ 61 ∷ 49 ∷ 32 ∷ 72 ∷ 84 ∷ 84 ∷ 80 ∷ 47 ∷ 49 ∷ 46 ∷ 49 ∷ 13 ∷ 10
+    ∷ 104 ∷ 111 ∷ 115 ∷ 116 ∷ 58 ∷ 32 ∷ 104 ∷ 13 ∷ 10
+    ∷ 107 ∷ 58 ∷ 32 ∷ 118 ∷ 13 ∷ 10
+    ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ 58 ∷ 32 ∷ 49 ∷ 50 ∷ 13 ∷ 10
+    ∷ 13 ∷ 10 ∷ 0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ []
+canonical_example = refl
+
+pub decimal_examples : (decimal 0 ≡ 48 ∷ []) × (decimal 7 ≡ 55 ∷ []) × (decimal 10 ≡ 49 ∷ 48 ∷ []) × (decimal 405 ≡ 52 ∷ 48 ∷ 53 ∷ [])
+decimal_examples = (refl, refl, refl, refl)
+
+-- §A5.3 canonical hosts. "192.0.2.4"
+pub host_ipv4 : CanonicalHost (49 ∷ 57 ∷ 50 ∷ 46 ∷ 48 ∷ 46 ∷ 50 ∷ 46 ∷ 52 ∷ [])
+host_ipv4 = (49 ∷ 57 ∷ 50 ∷ 46 ∷ 48 ∷ 46 ∷ 50 ∷ 46 ∷ 52 ∷ [], [], inr (inl (192, 0, 2, 4, omega, omega, omega, omega, refl)), tt, refl)
+
+-- "[2001:db8::1]": groups 2001 db8 0 0 0 0 0 1, the five zeros written "::".
+pub host_ipv6 : CanonicalHost (91 ∷ 50 ∷ 48 ∷ 48 ∷ 49 ∷ 58 ∷ 100 ∷ 98 ∷ 56 ∷ 58 ∷ 58 ∷ 49 ∷ 93 ∷ [])
+host_ipv6 =
+  ( 91 ∷ 50 ∷ 48 ∷ 48 ∷ 49 ∷ 58 ∷ 100 ∷ 98 ∷ 56 ∷ 58 ∷ 58 ∷ 49 ∷ 93 ∷ [], []
+  , inr (inr ( 50 ∷ 48 ∷ 48 ∷ 49 ∷ 58 ∷ 100 ∷ 98 ∷ 56 ∷ 58 ∷ 58 ∷ 49 ∷ []
+             , ( 8193 ∷ 3512 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ [], (refl, search)
+               , inr (8193 ∷ 3512 ∷ [], 1 ∷ [], 5, omega, refl, omega, omega, refl, refl, refl) )
+             , refl ))
+  , tt, refl )
+
+-- "example.com:8080"
+pub host_name_port : CanonicalHost (101 ∷ 120 ∷ 97 ∷ 109 ∷ 112 ∷ 108 ∷ 101 ∷ 46 ∷ 99 ∷ 111 ∷ 109 ∷ 58 ∷ 56 ∷ 48 ∷ 56 ∷ 48 ∷ [])
+host_name_port =
+  ( 101 ∷ 120 ∷ 97 ∷ 109 ∷ 112 ∷ 108 ∷ 101 ∷ 46 ∷ 99 ∷ 111 ∷ 109 ∷ [], 58 ∷ 56 ∷ 48 ∷ 56 ∷ 48 ∷ []
+  , inl ( (101 ∷ 120 ∷ 97 ∷ 109 ∷ 112 ∷ 108 ∷ 101 ∷ []) ∷ (99 ∷ 111 ∷ 109 ∷ []) ∷ []
+        , search, refl, refl, refl )
+  , (8080, omega, omega, refl), refl )
+
+-- §A4.4 canonical paths. "/" and "/a/%C3%A9" (é kept escaped, uppercase hex; strict).
+pub path_root : CanonicalPath false (47 ∷ [])
+path_root = inl refl
+
+pub path_e_acute : CanonicalPath false (47 ∷ 97 ∷ 47 ∷ 37 ∷ 67 ∷ 51 ∷ 37 ∷ 65 ∷ 57 ∷ [])
+path_e_acute =
+  inr ( (97 ∷ []) ∷ (37 ∷ 67 ∷ 51 ∷ 37 ∷ 65 ∷ 57 ∷ []) ∷ [], tt
+      , ( (tt, (plain 97 ∷ [], ((refl, tt), refl, inr refl), refl, ((λ e. grind only e), (λ e. grind only e))))
+        , ( (tt, (escaped 195 ∷ escaped 169 ∷ [], (((omega, refl), ((omega, refl), tt)), refl, inr refl), refl, ((λ e. grind only e), (λ e. grind only e))))
+          , tt ) )
+      , inl refl )
+
+-- §A4.5 canonical query "x=1&y" (strict: names distinct).
+pub query_example : CanonicalQuery false (120 ∷ 61 ∷ 49 ∷ 38 ∷ 121 ∷ [])
+query_example =
+  ( (120 ∷ [], some (49 ∷ [])) ∷ (121 ∷ [], none) ∷ [], tt
+  , ((tt, (refl, tt), (plain 49 ∷ [], ((refl, tt), refl, inr refl), refl)), ((tt, (refl, tt)), tt))
+  , inr (((λ e. grind only e), tt), (tt, tt))
+  , refl )
+
+-- §B3 Accepts / Normalize, by evaluation.
+-- "%7e%41%2f" normalizes to "~A%2F" and decodes to "~A/".
+pub normalize_example : (normalize (37 ∷ 55 ∷ 101 ∷ 37 ∷ 52 ∷ 49 ∷ 37 ∷ 50 ∷ 102 ∷ []) ≡ 126 ∷ 65 ∷ 37 ∷ 50 ∷ 70 ∷ [])
+  × (decode (37 ∷ 55 ∷ 101 ∷ 37 ∷ 52 ∷ 49 ∷ 37 ∷ 50 ∷ 102 ∷ []) ≡ 126 ∷ 65 ∷ 47 ∷ [])
+normalize_example = (refl, refl)
+
+-- An escaped "/" is refused in a path and allowed in a query value; a lone "%" is refused.
+pub escapes_example : (escapes_ok true (37 ∷ 50 ∷ 70 ∷ []) ≡ false) × (escapes_ok false (37 ∷ 50 ∷ 70 ∷ []) ≡ true)
+  × (escapes_ok false (97 ∷ 37 ∷ []) ≡ false)
+escapes_example = (refl, refl, refl)
+
+-- "/" is a path; "/a/" only in compat; "/a//b" never.
+pub path_examples : (path_ok false ([] ∷ []) ≡ true) × (path_ok false ((97 ∷ []) ∷ [] ∷ []) ≡ false)
+  × (path_ok true ((97 ∷ []) ∷ [] ∷ []) ≡ true) × (path_ok true ((97 ∷ []) ∷ [] ∷ (98 ∷ []) ∷ []) ≡ false)
+path_examples = (refl, refl, refl, refl)
+
+-- "%25%41B" (PR #6): refused in strict mode, kept in compat.
+pub double_examples : (encoded_ok false true (37 ∷ 50 ∷ 53 ∷ 37 ∷ 52 ∷ 49 ∷ 66 ∷ []) ≡ false)
+  × (encoded_ok true true (37 ∷ 50 ∷ 53 ∷ 37 ∷ 52 ∷ 49 ∷ 66 ∷ []) ≡ true)
+double_examples = (refl, refl)
+
+-- "%C0%AE" (overlong ".") is refused as UTF-8.
+pub overlong_example : encoded_ok false true (37 ∷ 67 ∷ 48 ∷ 37 ∷ 65 ∷ 69 ∷ []) ≡ false
+overlong_example = refl
+
+-- Compat chunk extensions (§A5.6): ";a", ";a=b;c" are well formed; ";", ";a=", ";a=b=c" are not.
+pub ext_examples : (ext_wf (59 ∷ 97 ∷ []) ≡ true) × (ext_wf (59 ∷ 97 ∷ 61 ∷ 98 ∷ 59 ∷ 99 ∷ []) ≡ true)
+  × (ext_wf (59 ∷ []) ≡ false) × (ext_wf (59 ∷ 97 ∷ 61 ∷ []) ≡ false) × (ext_wf (59 ∷ 97 ∷ 61 ∷ 98 ∷ 61 ∷ 99 ∷ []) ≡ false)
+  × (ext_wf [] ≡ true)
+ext_examples = (refl, refl, refl, refl, refl, refl)

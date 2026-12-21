@@ -1,0 +1,8 @@
+id     = "PTH-011"
+title  = "Percent-encoded NUL control byte in path"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "encoded_control"
+refs   = ["SPEC §A4.3"]
+tags   = ["path", "encoding", "control"]
+source = 'GET /admin%00.html HTTP/1.1\r\nHost: example.com\r\n\r\n'

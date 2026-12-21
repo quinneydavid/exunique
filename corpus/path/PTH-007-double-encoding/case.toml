@@ -1,0 +1,8 @@
+id     = "PTH-007"
+title  = "Double percent-encoding rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "double_encoding"
+refs   = ["SPEC §A4.3", "SPEC §A8"]
+tags   = ["path", "bypass", "encoding"]
+source = 'GET /public/%252e%252e/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

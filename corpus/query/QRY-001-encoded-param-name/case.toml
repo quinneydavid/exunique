@@ -1,0 +1,8 @@
+id     = "QRY-001"
+title  = "Percent-encoded character in query parameter name rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_param_name"
+refs   = ["CVE-2026-117691", "SPEC §A4.5"]
+tags   = ["query", "bypass", "encoding"]
+source = 'GET /?SAMLRequest=a&SAML%52equest=b HTTP/1.1\r\nHost: example.com\r\n\r\n'

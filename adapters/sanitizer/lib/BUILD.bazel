@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "sanitizer",
+    deps = [
+        "//core:safereq_core",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "sanitizer_test",
+    size = "small",
+    crate = ":sanitizer",
+)

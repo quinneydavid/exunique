@@ -1,0 +1,8 @@
+id     = "SMG-021C"
+title  = "Malformed chunk extension (bare ';') rejected even in compat mode"
+mode   = ["compat"]
+expect = "reject"
+reason = "chunk_ext"
+refs   = ["CWE-444", "RFC 9112 §7.1.1", "SPEC §A5.6"]
+tags   = ["smuggling", "framing", "chunked", "compat"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5;\r\nhello\r\n0\r\n\r\n'

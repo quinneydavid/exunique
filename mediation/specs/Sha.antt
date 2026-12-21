@@ -1,0 +1,121 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian, rotate_right
+from Rattle.safereq_mediation.types use sha-State as State
+
+-- FIPS 180-4 §§4.1.2, 6.2.2. All additions of words are modulo 2^32.
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = (x + y) % 4294967296
+
+abbrev pub rotr : ℕ → ℕ → ℕ
+rotr = rotate_right 32
+
+abbrev pub next : ℕ → ℕ → ℕ → ℕ → ℕ
+next x y z w =
+  let s1 = bit_xor (bit_xor (rotr x 17) (rotr x 19)) (x / 1024) in
+  let s0 = bit_xor (bit_xor (rotr z 7) (rotr z 18)) (z / 8) in
+  add (add (add s1 y) s0) w
+
+unfoldable pub round : State → ℕ → ℕ → State
+round s k w =
+  let e = s.e in let a = s.a in
+  let sum1 = bit_xor (bit_xor (rotr e 6) (rotr e 11)) (rotr e 25) in
+  let sum0 = bit_xor (bit_xor (rotr a 2) (rotr a 13)) (rotr a 22) in
+  let ch = bit_xor (bit_and e s.f) (bit_and (bit_xor e 4294967295) s.g) in
+  let maj = bit_xor (bit_xor (bit_and a s.b) (bit_and a s.c)) (bit_and s.b s.c) in
+  let t1 = add (add (add (add s.h sum1) ch) k) w in
+  let t2 = add sum0 maj in
+  record { a = add t1 t2; b = a; c = s.b; d = s.c; e = add s.d t1; f = e; g = s.f; h = s.g }
+
+abbrev pub read : List ℕ → ℕ → ℕ
+read xs i = get_or xs i 0
+
+abbrev pub word : List ℕ → ℕ → ℕ
+word xs i = of_big_endian [ read xs i, read xs (i + 1), read xs (i + 2), read xs (i + 3) ]
+
+unfoldable pub schedule : List ℕ → ℕ → ℕ → List ℕ
+schedule xs off zero = []
+schedule xs off (suc i) =
+  let ws = schedule xs off i in
+  ws ++ [ cond (ltb i 16) (word xs (off + i * 4))
+           (next (read ws (i - 2)) (read ws (i - 7)) (read ws (i - 15)) (read ws (i - 16))) ]
+
+-- FIPS 180-4 §4.2.2 and §5.3.3
+abbrev pub constants : List ℕ
+constants = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298 ]
+
+abbrev pub initial : State
+initial = record {
+  a = 1779033703;
+  b = 3144134277;
+  c = 1013904242;
+  d = 2773480762;
+  e = 1359893119;
+  f = 2600822924;
+  g = 528734635;
+  h = 1541459225;
+}
+
+unfoldable pub combine : State → State → State
+combine x y = record {
+  a = add x.a y.a;
+  b = add x.b y.b;
+  c = add x.c y.c;
+  d = add x.d y.d;
+  e = add x.e y.e;
+  f = add x.f y.f;
+  g = add x.g y.g;
+  h = add x.h y.h;
+}
+
+abbrev pub digest : State → List ℕ
+digest s =
+  big_endian 4 s.a ++
+  big_endian 4 s.b ++
+  big_endian 4 s.c ++
+  big_endian 4 s.d ++
+  big_endian 4 s.e ++
+  big_endian 4 s.f ++
+  big_endian 4 s.g ++
+  big_endian 4 s.h
+
+unfoldable pub rounds : State → List ℕ → ℕ → State
+rounds s ws zero = s
+rounds s ws (suc i) = round (rounds s ws i) (read constants i) (read ws i)
+
+unfoldable pub compress : State → List ℕ → ℕ → State
+compress s xs off = combine s (rounds s (schedule xs off 64) 64)
+
+abbrev pub blocks : List ℕ → ℕ → State
+blocks xs zero = initial
+blocks xs (suc i) = compress (blocks xs i) xs (i * 64)
+
+-- §5.1.1, extending the bit count modulo 2^64 for out-of-domain inputs.
+abbrev pub padding : List ℕ → List ℕ
+padding xs = xs ++ [ 128 ] ++ replicate ((119 - length xs % 64) % 64) 0
+             ++ big_endian 8 ((length xs * 8) % 2 ^ 64)
+
+unfoldable pub sha256 : List ℕ → List ℕ
+sha256 xs = let bs = padding xs in digest (blocks bs (length bs / 64))
+
+-- RFC 2104 §2. read supplies zeroes past the normalized key.
+unfoldable pub masked : List ℕ → ℕ → ℕ → List ℕ
+masked key mask zero = []
+masked key mask (suc i) = masked key mask i ++ [ bit_xor (read key i) mask ]
+
+abbrev pub hmac_sha256 : List ℕ → List ℕ → List ℕ
+hmac_sha256 key message =
+  let k = cond (ltb 64 (length key)) (sha256 key) key in
+  sha256 (masked k 92 64 ++ sha256 (masked k 54 64 ++ message))

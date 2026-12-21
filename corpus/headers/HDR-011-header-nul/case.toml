@@ -1,0 +1,8 @@
+id     = "HDR-011"
+title  = "Header value containing NUL octet rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_field_char"
+refs   = ["RFC 9110 §5.5", "SPEC §A5.1"]
+tags   = ["headers", "control"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nX-Test: a\x00b\r\n\r\n'

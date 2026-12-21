@@ -1,0 +1,8 @@
+id     = "HDR-018"
+title  = "HTTP/1.0 version rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_version"
+refs   = ["RFC 9112 §2.3", "SPEC §A3"]
+tags   = ["headers", "request-line", "version"]
+source = 'GET / HTTP/1.0\r\nHost: example.com\r\n\r\n'

@@ -1,0 +1,94 @@
+//! The request view (SPEC.md §A7) and the canonical form (§A6).
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Canonical use canonical, decimal };
+
+/// What an accepted request means. `serialize(view)` is the canonical form (T5).
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub struct RequestView {
+    pub method: Vec<u8>,
+    /// Canonical host, with `:port` if the request gave one.
+    pub host: Vec<u8>,
+    /// Decoded segments. Root is `[]`; a compat trailing slash adds one empty segment.
+    pub path: Vec<Vec<u8>>,
+    /// The canonical encoded path.
+    pub path_raw: Vec<u8>,
+    /// Decoded values in order; `None` for a parameter without `=`.
+    pub query: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub query_raw: Option<Vec<u8>>,
+    /// Kept fields: lowercase names, values without surrounding OWS, in order.
+    pub fields: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Whether the request carried Content-Length or Transfer-Encoding, so the canonical form has
+    /// `content-length` (§A6). Not in §A7's sketch, but `serialize` needs it.
+    pub framed: bool,
+    pub body: Vec<u8>,
+}
+
+/// §A6.
+#[total]
+pub fn serialize(view: &RequestView) -> Vec<u8>
+    ensures {
+        result ≡ canonical view.now.method view.now.path_raw view.now.query_raw view.now.host view.now.fields
+                           view.now.framed view.now.body
+    }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(&view.method);
+    out.push(b' ');
+    out.extend_from_slice(&view.path_raw);
+    if let Some(q) = &view.query_raw {
+        out.push(b'?');
+        out.extend_from_slice(q);
+    }
+    out.extend_from_slice(b" HTTP/1.1\r\nhost: ");
+    out.extend_from_slice(&view.host);
+    out.extend_from_slice(b"\r\n");
+    for (name, value) in &view.fields {
+        out.extend_from_slice(name);
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(value);
+        out.extend_from_slice(b"\r\n");
+    }
+    if view.framed {
+        out.extend_from_slice(b"content-length: ");
+        push_decimal(&mut out, view.body.len() as u64);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(&view.body);
+    out
+}
+
+/// The number of decimal digits of `n` (`0` has one), the length of `decimal n`.
+#[total]
+pub fn decimal_len(mut n: u64) -> usize
+    ensures { result ≡ length (decimal n) }
+{
+    let mut count = 1;
+    while n >= 10 {
+        n /= 10;
+        count += 1;
+    }
+    count
+}
+
+#[total]
+fn push_decimal(out: &mut Vec<u8>, mut n: u64)
+    ensures { out.new ≡ out.old ++ decimal n }
+{
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (n % 10) as u8;
+        count += 1;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    while count > 0 {
+        count -= 1;
+        out.push(digits[count]);
+    }
+}

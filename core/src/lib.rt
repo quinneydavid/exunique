@@ -1,0 +1,168 @@
+//! SafeReq core: `check()` for one HTTP/1.1 request (SPEC.md Part A).
+//!
+//! Pure: no I/O, no global state. Plain Rattle: every function is proved total (T1).
+
+#![dialect(Rattle)]
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.safereq_core.specs.Grammar use Parse, Syntax };
+ghost { from Rattle.safereq_core.specs.Code use compat_of, status_of };
+ghost { from Rattle.safereq_core.specs.Canonical use canonical as canonical_form };
+ghost { from Rattle.safereq_core.specs.Host use CanonicalHost };
+ghost { from Rattle.safereq_core.specs.Target use CanonicalPath, CanonicalQuery };
+ghost { from Rattle.safereq_core.specs.Accepts use Accepts, ProfileOk, ViewIs, normalize_view };
+ghost { from Rattle.safereq_core.specs.Rfc9112 use Lenience, Reads };
+
+mod body;
+mod chars;
+mod fields;
+mod head;
+mod host;
+mod profile;
+mod reason;
+mod target;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+// Shared octet operations for the mediation parser.
+pub use chars::{eq_ignore_case, utf8_error};
+pub use profile::{ClientForwarding, Limits, Mode, Profile, ProfileConfig, ProfileError};
+pub use reason::Reason;
+pub use view::{serialize, RequestView};
+
+/// The version of the Safe Request Profile this core implements.
+pub const PROFILE_VERSION: &str = "0.1";
+
+/// The largest body whose length fits `content-length`'s 19 digits (§A5.5).
+const MAX_CONTENT_LENGTH: u64 = 9_999_999_999_999_999_999;
+
+/// The outcome of [`check`].
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub enum Verdict {
+    /// The request is unambiguous and safe. `canonical` is the only thing to forward.
+    Accept { canonical: Vec<u8>, view: RequestView },
+    /// `offset` is the index of the first offending octet in the input.
+    Reject { reason: Reason, status: u16, offset: usize },
+}
+
+/// A violation found while checking: the reason and the offset of the first offending octet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Fail {
+    pub reason: Reason,
+    pub offset: usize,
+}
+
+#[total]
+pub(crate) fn fail<T>(reason: Reason, offset: usize) -> Result<T, Fail>
+    ensures { elim result [ Err _ ↦ ⊤ | Ok _ ↦ ⊥ ] }
+    ensures location { elim result [ Err f ↦ f.offset ≡ offset | Ok _ ↦ ⊥ ] }
+{
+    Err(Fail { reason, offset })
+}
+
+/// Checks exactly one HTTP/1.1 request message (SPEC.md §A1–A6).
+///
+/// Precedence (§A10) is one left-to-right pass in layers: the head's line structure and its limits
+/// (§A2, §A3 terminators, §A5.1 end of head), then the request line (method, target, version),
+/// then each field line in order, then what needs all fields (Host present, absolute-form
+/// authority), then the body. Inside a path segment or query value, octet errors come before
+/// errors about the whole segment (dot segment, UTF-8).
+#[total]
+pub fn check(input: &[u8], profile: &Profile) -> Verdict
+    ensures {
+        elim result [
+            types.Verdict.Accept canonical view ↦
+                (p : Parse) × Syntax (compat_of profile.now) input.now p × (p.method ≡ view.method) × (p.body ≡ view.body)
+                -- T5, first half: the canonical octets are §A6's serialization of the view.
+                × (canonical ≡ canonical_form view.method view.path_raw view.query_raw view.host view.fields view.framed view.body)
+                -- T3, host: the host is canonical (§A5.3).
+                × CanonicalHost view.host
+                -- T3, path, and T4: the path and the query are canonical (§A4.3–A4.5), duplicates as the mode says.
+                × CanonicalPath (compat_of profile.now) view.path_raw
+                × elim view.query_raw [ None ↦ ⊤ | Some q ↦ CanonicalQuery (compat_of profile.now) q ]
+                -- §B3: under a profile Profile::new accepts, the input Accepts with one parse, and the view is
+                -- that parse normalized.
+                × (ProfileOk profile.now → (p : Parse) × (canon : List ℕ) × Accepts profile.now input.now p canon
+                    × ViewIs view (normalize_view profile.now p canon))
+                -- T6: every RFC 9112 recipient, however lenient, reads this request to its last octet and
+                -- decodes the same body, whatever follows it on the connection.
+                × ((len : Lenience) (more : List ℕ) → Reads len (input.now ++ more) view.body more)
+                × ((len : Lenience) (more body after : List ℕ) → Reads len (input.now ++ more) body after
+                    → (after ≡ more) × (body ≡ view.body))
+          -- The reject direction of §B3: no parse of the input is accepted.
+          -- If an extension is accepted, the rejection points to the end of this buffer.
+          | types.Verdict.Reject reason status offset ↦
+                (ProfileOk profile.now → (p : Parse) → (canon : List ℕ) → Accepts profile.now input.now p canon → ⊥)
+                × (ProfileOk profile.now → (more : List ℕ) → (p : Parse) → (canon : List ℕ)
+                   → Accepts profile.now (input.now ++ more) p canon → offset ≡ length input.now)
+                × (status ≡ status_of reason)
+        ]
+    }
+{
+    match check_parts(input, profile) {
+        Ok(view) => Verdict::Accept { canonical: serialize(&view), view },
+        Err(f) => Verdict::Reject { reason: f.reason, status: f.reason.status(), offset: f.offset },
+    }
+}
+
+#[total]
+fn check_parts(input: &[u8], profile: &Profile) -> Result<RequestView, Fail>
+    ensures {
+        elim result [
+            Err f ↦
+                (ProfileOk profile.now → (p : Parse) → (canon : List ℕ) → Accepts profile.now input.now p canon → ⊥)
+                × (ProfileOk profile.now → (more : List ℕ) → (p : Parse) → (canon : List ℕ)
+                   → Accepts profile.now (input.now ++ more) p canon → f.offset ≡ length input.now)
+          | Ok view ↦ (p : Parse) × Syntax (compat_of profile.now) input.now p × (p.method ≡ view.method) × (p.body ≡ view.body)
+                    × CanonicalHost view.host
+                    × CanonicalPath (compat_of profile.now) view.path_raw
+                    × elim view.query_raw [ None ↦ ⊤ | Some q ↦ CanonicalQuery (compat_of profile.now) q ]
+                    × (ProfileOk profile.now → (p : Parse) × (canon : List ℕ) × Accepts profile.now input.now p canon
+                        × ViewIs view (normalize_view profile.now p canon))
+        ]
+    }
+{
+    let lines = head::lex(input, profile.limits())?;
+    let line = head::request_line(input, lines.request_line, profile)?;
+    let fields = fields::check_fields(input, &lines, profile)?;
+    if let target::Form::Absolute { authority_start, authority_end } = line.target.form {
+        // Only reached in compat mode: strict rejects absolute-form in the request line.
+        match host::parse(&input[authority_start..authority_end]) {
+            Some(authority) => {
+                if authority.canonical.as_slice() != fields.host.as_slice() {
+                    return fail(Reason::AbsoluteForm, line.target.start);
+                }
+            }
+            None => return fail(Reason::AbsoluteForm, line.target.start),
+        }
+    }
+    let body = body::read(input, lines.body_start, &fields.framing, profile)?;
+    let framed = !matches!(fields.framing, fields::Framing::None);
+    if body.len() as u64 > MAX_CONTENT_LENGTH {
+        // The canonical `content-length` is `1*19DIGIT` (§A5.5) like any other (T5).
+        return fail(Reason::BodyTooLarge, lines.body_start);
+    }
+    if framed {
+        // The canonical form adds `content-length: <decimal length>` (§A6); it must fit the limits too (T5).
+        let line_len = 16 + view::decimal_len(body.len() as u64);
+        if line_len > profile.limits().max_field_line {
+            return fail(Reason::FieldLineTooLong, lines.head_end);
+        }
+        if line_len + 2 > profile.limits().max_header_bytes - fields.canonical_bytes {
+            return fail(Reason::HeadersTooLarge, lines.head_end);
+        }
+    }
+    Ok(RequestView {
+        method: line.method,
+        host: fields.host,
+        path: line.target.path,
+        path_raw: line.target.path_raw,
+        query: line.target.query,
+        query_raw: line.target.query_raw,
+        fields: fields.kept,
+        framed,
+        body,
+    })
+}

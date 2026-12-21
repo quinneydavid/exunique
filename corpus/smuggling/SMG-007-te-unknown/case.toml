@@ -1,0 +1,8 @@
+id     = "SMG-007"
+title  = "Unknown Transfer-Encoding value"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "unsupported_te"
+refs   = ["CWE-444", "RFC 9112 §6.1"]
+tags   = ["smuggling", "framing", "te"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: xchunked\r\n\r\n0\r\n\r\n'

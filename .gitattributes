@@ -1,0 +1,2 @@
+# Corpus requests are exact octets: never touch line endings.
+*.bin binary

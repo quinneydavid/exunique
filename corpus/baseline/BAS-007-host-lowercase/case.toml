@@ -1,0 +1,8 @@
+id               = "BAS-007"
+title            = "Host field name and reg-name lowercased"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 9110 §7.2", "SPEC §A5.3"]
+tags             = ["baseline", "host", "normalization"]
+source           = 'GET / HTTP/1.1\r\nHOST: Example.COM\r\n\r\n'
+canonical_source = 'GET / HTTP/1.1\r\nhost: example.com\r\n\r\n'

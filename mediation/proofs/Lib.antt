@@ -1,0 +1,335 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.safereq_core.types use view-RequestView as RequestView
+from Rattle.safereq_mediation.types use Policy, Rule, Requirement, token-Verified as Verified, json-Entry as Entry, access-Auth as Auth
+from Rattle.safereq_mediation.types use lex-Atom as Atom, json-Doc as Doc
+use Rattle.safereq_mediation.specs.Codec as codec
+use Rattle.safereq_mediation.specs.Lex as lex
+use Rattle.safereq_mediation.specs.Number as number
+use Rattle.safereq_mediation.specs.Json as json
+use Rattle.safereq_mediation.specs.Token as token
+use Rattle.safereq_mediation.specs.Access as access
+from Rattle.safereq_mediation.types use token-Parts as Parts
+from Rattle.safereq_mediation.specs.Sha use hmac_sha256
+from native.List use ext_get_or
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from std.List use append-nil, append_assoc
+use Rattle.safereq_mediation.crate.needs as needs
+from Rattle.safereq_mediation.specs.Sha use round, combine, sha256, masked, schedule, rounds, compress
+from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal, same
+
+pub words_clone : (xs ys : List (List ℕ)) → AreClones (AreClones Equal) xs ys → ys ≡ xs
+words_clone = all_equal {R = AreClones Equal} (all_equal {R = Equal} same)
+
+pub ruleset default_tactic = (with_elements, words_clone, append-nil, append_assoc)
+
+pub sha-round-returns {𝓁} : needs.sha-round-returns-goal {𝓁}
+unfolding round
+sha-round-returns known = grind with_elements
+
+pub sha-combine-returns {𝓁} : needs.sha-combine-returns-goal {𝓁}
+unfolding combine
+sha-combine-returns known = grind with_elements
+
+pub sha-sha256-returns {𝓁} : needs.sha-sha256-returns-goal {𝓁}
+unfolding sha256
+sha-sha256-returns known = grind with_elements
+
+pub sha-compress-returns {𝓁} : needs.sha-compress-returns-goal {𝓁}
+unfolding compress
+sha-compress-returns known = grind with_elements
+
+pub sha-sha256-loop-i-preserved {𝓁} : needs.sha-sha256-loop-i-preserved-goal {𝓁}
+sha-sha256-loop-i-preserved known = grind with_elements
+
+pub sha-compress-loop-i-init {𝓁} : needs.sha-compress-loop-i-init-goal {𝓁}
+unfolding rounds
+sha-compress-loop-i-init known = grind with_elements
+
+pub sha-compress-loop-i-preserved {𝓁} : needs.sha-compress-loop-i-preserved-goal {𝓁}
+unfolding rounds
+sha-compress-loop-i-preserved known = grind with_elements
+
+pub sha-masked-loop-i-init {𝓁} : needs.sha-masked-loop-i-init-goal {𝓁}
+unfolding masked
+sha-masked-loop-i-init known = grind with_elements
+
+pub sha-masked-loop-i-preserved {𝓁} : needs.sha-masked-loop-i-preserved-goal {𝓁}
+unfolding masked
+sha-masked-loop-i-preserved known = grind with_elements
+
+pub sha-schedule-loop-i-init {𝓁} : needs.sha-schedule-loop-i-init-goal {𝓁}
+unfolding schedule
+sha-schedule-loop-i-init known = grind with_elements
+
+pub sha-schedule-loop-i-preserved {𝓁} : needs.sha-schedule-loop-i-preserved-goal {𝓁}
+unfolding schedule
+sha-schedule-loop-i-preserved known = grind with_elements
+
+pub codec-consume-returns {𝓁} : needs.codec-consume-returns-goal {𝓁}
+unfolding codec.consume
+codec-consume-returns known = grind with_elements
+
+pub lex-encode-returns {𝓁} : needs.lex-encode-returns-goal {𝓁}
+unfolding lex.encode
+lex-encode-returns known = grind with_elements
+
+pub lex-unit-returns {𝓁} : needs.lex-unit-returns-goal {𝓁}
+unfolding lex.unit
+lex-unit-returns known = grind with_elements
+
+pub lex-digit-returns {𝓁} : needs.lex-digit-returns-goal {𝓁}
+unfolding lex.digit
+lex-digit-returns known = grind with_elements
+
+pub lex-escaped-returns {𝓁} : needs.lex-escaped-returns-goal {𝓁}
+unfolding lex.escaped
+lex-escaped-returns known = grind with_elements
+
+pub lex-escape-returns {𝓁} : needs.lex-escape-returns-goal {𝓁}
+unfolding lex.escape
+lex-escape-returns known = grind with_elements
+
+pub lex-plain-returns {𝓁} : needs.lex-plain-returns-goal {𝓁}
+unfolding lex.plain
+lex-plain-returns known = grind with_elements
+
+pub lex-string_step-returns {𝓁} : needs.lex-string_step-returns-goal {𝓁}
+unfolding lex.string_step
+lex-string_step-returns known = grind with_elements
+
+pub lex-start-returns {𝓁} : needs.lex-start-returns-goal {𝓁}
+unfolding lex.start
+lex-start-returns known = grind with_elements
+
+pub lex-word_step-returns {𝓁} : needs.lex-word_step-returns-goal {𝓁}
+unfolding lex.word_step
+lex-word_step-returns known = grind with_elements
+
+pub lex-tokens-returns {𝓁} : needs.lex-tokens-returns-goal {𝓁}
+unfolding lex.tokens
+lex-tokens-returns known = grind with_elements
+
+pub number-transition-returns {𝓁} : needs.number-transition-returns-goal {𝓁}
+unfolding number.transition
+number-transition-returns known = grind with_elements
+
+pub number-extend-returns {𝓁} : needs.number-extend-returns-goal {𝓁}
+unfolding number.extend
+number-extend-returns known = grind with_elements
+
+pub json-fresh-returns {𝓁} : needs.json-fresh-returns-goal {𝓁}
+unfolding json.fresh
+json-fresh-returns known = grind with_elements
+
+pub json-deliver-returns {𝓁} : needs.json-deliver-returns-goal {𝓁}
+unfolding json.deliver
+json-deliver-returns known = grind with_elements
+
+pub json-close-returns {𝓁} : needs.json-close-returns-goal {𝓁}
+unfolding json.close
+json-close-returns known = grind with_elements
+
+pub json-open_container-returns {𝓁} : needs.json-open_container-returns-goal {𝓁}
+unfolding json.open_container
+json-open_container-returns known = grind with_elements
+
+pub json-bare-returns {𝓁} : needs.json-bare-returns-goal {𝓁}
+unfolding json.bare
+json-bare-returns known = grind with_elements
+
+pub json-value-returns {𝓁} : needs.json-value-returns-goal {𝓁}
+unfolding json.value
+json-value-returns known = grind with_elements
+
+pub json-key-returns {𝓁} : needs.json-key-returns-goal {𝓁}
+unfolding json.key
+json-key-returns known = grind with_elements
+
+pub json-advance-returns {𝓁} : needs.json-advance-returns-goal {𝓁}
+unfolding json.advance
+json-advance-returns known = grind with_elements
+
+pub json_unique : (xs : List ℕ) (v w : List Atom × Doc) → json.Json xs v → json.Json xs w → v ≡ w
+json_unique xs v w p q = grind_qf
+
+pub token-part-returns {𝓁} : needs.token-part-returns-goal {𝓁}
+unfolding token.part
+token-part-returns known = grind with_elements
+
+pub token-header-returns {𝓁} : needs.token-header-returns-goal {𝓁}
+unfolding token.header
+token-header-returns known = grind with_elements
+
+pub token-window-returns {𝓁} : needs.token-window-returns-goal {𝓁}
+unfolding token.window
+token-window-returns known = grind with_elements
+
+pub token-dates-returns {𝓁} : needs.token-dates-returns-goal {𝓁}
+unfolding token.dates
+token-dates-returns known = grind with_elements
+
+pub token-signed-returns {𝓁} : needs.token-signed-returns-goal {𝓁}
+unfolding token.signed
+token-signed-returns known = grind with_elements
+
+pub token-authenticate-returns {𝓁} : needs.token-authenticate-returns-goal {𝓁}
+unfolding token.authenticate
+token-authenticate-returns known = grind with_elements
+
+pub token-verify-returns {𝓁} : needs.token-verify-returns-goal {𝓁}
+unfolding token.verify
+token-verify-returns known = grind with_elements
+
+pub access-permits-returns {𝓁} : needs.access-permits-returns-goal {𝓁}
+unfolding access.permits
+access-permits-returns known = grind with_elements
+
+pub access-authorized-returns {𝓁} : needs.access-authorized-returns-goal {𝓁}
+unfolding access.authorized
+access-authorized-returns known = grind with_elements
+
+pub access-require-returns {𝓁} : needs.access-require-returns-goal {𝓁}
+unfolding access.require
+access-require-returns known = grind with_elements
+
+-- A successful structural parse and the relational JSON specification
+-- have exactly the same document projection.
+pub json_exact : (xs : List ℕ) (d : Doc) → (json.json xs ≡ Some d) ↔
+    ((ts : List Atom) × json.Json xs (ts, d))
+json_exact xs d = (λ h. witness (lex.tokens xs) refl h, λ pair. grind_qf)
+  where
+    witness : (o : Option (List Atom)) → lex.tokens xs ≡ o → json.json xs ≡ Some d →
+        (ts : List Atom) × json.Json xs (ts, d)
+    witness None e h = absurd (grind_qf)
+    witness (Some ts) e h = (ts, (e, grind_qf))
+
+-- The fixed-pass comparison means ordinary list equality on a 32-byte tag.
+agrees_at : (xs ys : List ℕ) (n i : ℕ) → token.agrees xs ys n ≡ true →
+    i < n → get_or xs i 0 ≡ get_or ys i 0
+agrees_at xs ys zero i h b = absurd omega
+agrees_at xs ys (suc n) i h b = grind_qf (agrees_at xs ys n i)
+
+agrees_self : (xs : List ℕ) (n : ℕ) → token.agrees xs xs n ≡ true
+agrees_self xs zero = refl
+agrees_self xs (suc n) = grind_qf (agrees_self xs n)
+
+pub signature_exact : (x y : List ℕ) → length y ≡ 32 → (token.signature x y ≡ true) ↔ (x ≡ y)
+signature_exact x y len =
+  (λ ok. ext_get_or 0 x y (grind_qf) (λ i b. agrees_at x y 32 i (grind_qf) (grind_qf)),
+   λ e. grind_qf (agrees_self y 32))
+
+mac_exact : (k input : List ℕ) (o : Option (List ℕ)) →
+    (token.signed k input o ≡ true) ↔ (o ≡ Some (hmac_sha256 k input))
+unfolding token.signed
+mac_exact k input None = (λ h. absurd (grind_qf), λ h. absurd (grind_qf))
+mac_exact k input (Some sig) =
+  let mac = hmac_sha256 k input in
+  let len : length mac ≡ 32 = unfold sha256 in refl in
+  let eq = signature_exact sig mac len in
+  (λ h. grind_qf (eq.0 h), λ h. eq.1 (grind_qf))
+
+dates_exact : (now : ℕ) (cs : List Entry) →
+    (token.dates now cs ≡ Verified.Claims cs) ↔ token.Current now cs
+unfolding token.dates token.window
+dates_exact now cs =
+  (λ h. check (token.expiry (json.lookup [ 101, 120, 112 ] cs))
+              (token.start (json.lookup [ 110, 98, 102 ] cs)) refl refl h,
+   λ c. grind_qf)
+  where
+    check : (a b : Option ℕ) → token.expiry (json.lookup [ 101, 120, 112 ] cs) ≡ a →
+      token.start (json.lookup [ 110, 98, 102 ] cs) ≡ b →
+      token.dates now cs ≡ Verified.Claims cs → token.Current now cs
+    check None b e f h = absurd (grind_qf)
+    check (Some i) None e f h = absurd (grind_qf)
+    check (Some i) (Some j) e f h = (i, j, e, f, grind_qf, grind_qf)
+
+payload_exact : (now : ℕ) (o : Option (List Entry)) (cs : List Entry) →
+    token.payload now o ≡ Verified.Claims cs → (o ≡ Some cs) × token.Current now cs
+unfolding token.dates token.window
+payload_exact now None cs h = absurd (grind_qf)
+payload_exact now (Some ms) cs h =
+    let e : ms ≡ cs = grind_qf in
+    (grind_qf, (dates_exact now cs).0 (grind_qf))
+
+pub verified : (k : List ℕ) (n : ℕ) (t : List ℕ) (cs : List Entry) →
+    (token.verify k n t ≡ Verified.Claims cs) ↔ token.ValidToken k n t cs
+unfolding token.verify token.authenticate
+verified k n t cs = (λ e. parts (token.split t) refl e, back)
+  where
+    parts : (o : Parts) → token.split t ≡ o → token.verify k n t ≡ Verified.Claims cs →
+        token.ValidToken k n t cs
+    parts (Parts.Head a) eq e = absurd (grind_qf)
+    parts (Parts.Payload a b) eq e = absurd (grind_qf)
+    parts Parts.Malformed eq e = absurd (grind_qf)
+    parts (Parts.Signature a b c) eq e =
+      let parsed = payload_exact n (token.parse (codec.decode b)) cs (grind_qf) in
+      (a, b, c, eq, grind_qf, (mac_exact k (token.signing_input a b) (codec.decode c)).0 (grind_qf),
+       parsed.0, parsed.1)
+
+    back : token.ValidToken k n t cs → token.verify k n t ≡ Verified.Claims cs
+    back (a, b, c, eq, hdr, sig, body, time) =
+      grind_qf ((mac_exact k (token.signing_input a b) (codec.decode c)).1 sig, (dates_exact n cs).1 time)
+
+-- T8. Produce witnesses by following the selected rule, credential and
+-- verifier result. The reverse direction uses those same three equations.
+pub sound : (p : Policy) (v : RequestView) (n : ℕ) →
+    access.refusal p v n ≡ None → access.Allowed p v n
+unfolding access.require access.authorized
+sound p v n h = selected (access.FirstRule p v) refl
+  where
+    accepted : (r : Rule) → access.FirstRule p v ≡ Some r →
+        (aud : List ℕ) (roles : List (List ℕ)) → r.requirement ≡ Requirement.Token aud roles →
+        (t : List ℕ) → access.BearerOf v t →
+        (result : Verified) → token.verify p.key n t ≡ result → access.Allowed p v n
+    accepted r hr aud roles ht t hb Verified.Bad hv = absurd (grind_qf)
+    accepted r hr aud roles ht t hb Verified.Expired hv = absurd (grind_qf)
+    accepted r hr aud roles ht t hb (Verified.Claims cs) hv =
+        (r, hr, inr (t, cs, hb, (verified p.key n t cs).0 hv, rw ht (grind_qf)))
+
+    credential : (r : Rule) → access.FirstRule p v ≡ Some r →
+        (aud : List ℕ) (roles : List (List ℕ)) → r.requirement ≡ Requirement.Token aud roles →
+        (a : Auth) → access.bearer (access.credentials v.fields) ≡ a → access.Allowed p v n
+    credential r hr aud roles ht Auth.Missing ha = absurd (grind_qf)
+    credential r hr aud roles ht Auth.Invalid ha = absurd (grind_qf)
+    credential r hr aud roles ht (Auth.Single t) ha =
+        accepted r hr aud roles ht t ha (token.verify p.key n t) refl
+
+    route : (r : Rule) → access.FirstRule p v ≡ Some r →
+        (req : Requirement) → r.requirement ≡ req → access.Allowed p v n
+    route r hr Requirement.Public ht = (r, hr, inl ht)
+    route r hr (Requirement.Token aud roles) ht =
+        credential r hr aud roles ht (access.bearer (access.credentials v.fields)) refl
+
+    selected : (o : Option Rule) → access.FirstRule p v ≡ o → access.Allowed p v n
+    selected None e = absurd (grind_qf)
+    selected (Some r) e = route r e r.requirement refl
+
+pub complete : (p : Policy) (v : RequestView) (n : ℕ) →
+    access.Allowed p v n → access.refusal p v n ≡ None
+unfolding access.require access.authorized
+complete p v n (r, hr, inl hp) = grind_qf
+complete p v n (r, hr, inr (t, cs, hb, hv, hm)) = check r.requirement refl
+  where
+    check : (req : Requirement) → r.requirement ≡ req → access.refusal p v n ≡ None
+    check Requirement.Public h = grind_qf
+    check (Requirement.Token aud roles) h = grind_qf (rw h at hm, (verified p.key n t cs).1 hv)
+
+pub token_unique : (k : List ℕ) (n : ℕ) (t : List ℕ) (cs ds : List Entry) →
+    token.ValidToken k n t cs → token.ValidToken k n t ds → cs ≡ ds
+token_unique k n t cs ds h g = grind_qf ((verified k n t cs).1 h, (verified k n t ds).1 g)
+
+pub decide-returns {𝓁} : needs.decide-returns-goal {𝓁}
+decide-returns known =
+  let p = known.args.policy.now in let v = known.args.view.now in let n = known.args.now in
+  elim known.match-reason.branch [
+    inl way ↦ rw way.value-is (sound p v n (grind_qf), way.strip_authorization.ensures.value)
+  | inr way ↦ rw way.value-is ((λ h. grind_qf (complete p v n h)), grind_qf, way.status.ensures.value)
+  ]

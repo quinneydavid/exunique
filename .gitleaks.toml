@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+# Test vectors: RFC 7515 Appendix A.1's published example JWT, and tokens signed with the
+# tests' fixed dummy key (32 octets of 0x2a). None is a credential.
+[[allowlists]]
+description = "mediation JWT test vectors"
+paths = ['''^mediation/src/tests\.rs$''']
+regexTarget = "line"
+regexes = ['''eyJ[A-Za-z0-9_-]*\.''']

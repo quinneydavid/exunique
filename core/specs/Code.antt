@@ -1,0 +1,94 @@
+-- What the code's values stand for in the grammar's terms (core/specs/Grammar.antt).
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.List use drop, take
+from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, true
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Grammar use Framing, chunked, length_of, no_body
+from Rattle.safereq_core.types use fields-Framing, head-Line, profile-Mode, profile-Profile, reason-Reason as Reason
+
+-- `input[s..e]`.
+abbrev pub slice : List ℕ → ℕ → ℕ → List ℕ
+slice input s e = take (e - s) (drop s input)
+
+-- A head line's text, without its CRLF.
+abbrev pub line_text : List ℕ → head-Line → List ℕ
+line_text input l = slice input l.start l.end
+
+abbrev pub line_texts : List ℕ → List head-Line → List (List ℕ)
+line_texts input [] = []
+line_texts input (l ∷ ls) = line_text input l ∷ line_texts input ls
+
+-- Whether a profile is in compat mode (§A8).
+abbrev pub compat_of : profile-Profile → Bool
+compat_of p = elim p.mode [ profile-Mode.Strict ↦ false | profile-Mode.Compat ↦ true ]
+
+-- The code's framing (fields::Framing) is the grammar's.
+abbrev pub framing_is : fields-Framing → Framing → Type 0
+framing_is f g = elim f [
+    fields-Framing.None ↦ g ≡ no_body
+  | fields-Framing.Length n ↦ g ≡ length_of n
+  | fields-Framing.Chunked ↦ g ≡ chunked ]
+
+-- At least one path segment.
+abbrev pub HasSegment : List (List ℕ) → Type 0
+HasSegment [] = ⊥
+HasSegment (_ ∷ _) = Unit
+
+-- HTTP response status for each §A10 reason, followed by the local bad_te addition.
+abbrev pub status_of : Reason → ℕ
+status_of Reason.LeadingWhitespace = 400
+status_of Reason.BadRequestLine = 400
+status_of Reason.MethodNotAllowed = 405
+status_of Reason.BadVersion = 505
+status_of Reason.BareLf = 400
+status_of Reason.BareCr = 400
+status_of Reason.RequestLineTooLong = 414
+status_of Reason.AbsoluteForm = 400
+status_of Reason.UnsupportedTargetForm = 400
+status_of Reason.Fragment = 400
+status_of Reason.BadTargetChar = 400
+status_of Reason.BadPercent = 400
+status_of Reason.EncodedSeparator = 400
+status_of Reason.EncodedDot = 400
+status_of Reason.EncodedControl = 400
+status_of Reason.DoubleEncoding = 400
+status_of Reason.BadUtf8 = 400
+status_of Reason.EmptySegment = 400
+status_of Reason.DotSegment = 400
+status_of Reason.TrailingSlash = 400
+status_of Reason.PathTooDeep = 414
+status_of Reason.EmptyQuery = 400
+status_of Reason.EmptyParam = 400
+status_of Reason.BadParamName = 400
+status_of Reason.DuplicateParam = 400
+status_of Reason.TooManyParams = 414
+status_of Reason.BadFieldLine = 400
+status_of Reason.SpaceBeforeColon = 400
+status_of Reason.ObsFold = 400
+status_of Reason.BadFieldChar = 400
+status_of Reason.IncompleteHead = 400
+status_of Reason.MissingHost = 400
+status_of Reason.DuplicateHost = 400
+status_of Reason.BadHost = 400
+status_of Reason.HostNotAllowed = 421
+status_of Reason.DuplicateField = 400
+status_of Reason.BadContentLength = 400
+status_of Reason.ClAndTe = 400
+status_of Reason.UnsupportedTe = 501
+status_of Reason.IncompleteBody = 400
+status_of Reason.TrailingData = 400
+status_of Reason.BadChunk = 400
+status_of Reason.ChunkExt = 400
+status_of Reason.Trailers = 400
+status_of Reason.TooManyChunks = 400
+status_of Reason.BadConnection = 400
+status_of Reason.UpgradeUnsupported = 400
+status_of Reason.BadExpect = 417
+status_of Reason.OverrideHeader = 400
+status_of Reason.ForwardingHeader = 400
+status_of Reason.FieldLineTooLong = 431
+status_of Reason.HeadersTooLarge = 431
+status_of Reason.TooManyHeaders = 431
+status_of Reason.BodyTooLarge = 413
+status_of Reason.BadTe = 400

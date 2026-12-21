@@ -1,0 +1,53 @@
+-- Canonical base64url without padding (RFC 4648 §5).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.safereq_mediation.types use codec-Decoder as Decoder
+
+abbrev pub append : List ℕ → ℕ → List ℕ
+append xs b = xs ++ [ b ]
+
+abbrev pub sextet : ℕ → ℕ
+sextet b =
+  cond ((leb 65 b) && (leb b 90))
+    (b - 65)
+    (cond ((leb 97 b) && (leb b 122))
+       ((b - 97) + 26)
+       (cond ((leb 48 b) && (leb b 57)) ((b - 48) + 52) (cond (eqb b 45) 62 (cond (eqb b 95) 63 64))))
+
+-- The phase counts sextets modulo four. After 1, 2 and 3 sextets
+-- the carry holds respectively 6, 4 and 2 unconsumed bits.
+unfoldable pub consume : List ℕ → ℕ → ℕ → ℕ → Decoder
+consume xs phase carry d =
+  cond (leb 64 d) Decoder.Invalid
+    (cond (eqb phase 0) (Decoder.Read xs 1 d)
+      (cond (eqb phase 1) (Decoder.Read (append xs ((carry % 64) * 4 + d / 16)) 2 (d % 16))
+        (cond (eqb phase 2) (Decoder.Read (append xs ((carry % 16) * 16 + d / 4)) 3 (d % 4))
+          (Decoder.Read (append xs ((carry % 4) * 64 + d)) 0 0))))
+
+abbrev pub feed : Decoder → ℕ → Decoder
+feed st b =
+  elim st [
+    Decoder.Invalid ↦ Decoder.Invalid
+  | Decoder.Read xs p c ↦ consume xs p c (sextet b)
+  ]
+
+abbrev pub scan_from : Decoder → List ℕ → Decoder
+scan_from st [] = st
+scan_from st (x ∷ xs) = scan_from (feed st x) xs
+
+abbrev pub scan : List ℕ → Decoder
+scan xs = scan_from (Decoder.Read [] 0 0) xs
+
+abbrev pub finish : Decoder → Option (List ℕ)
+finish st =
+  elim st [
+    Decoder.Invalid ↦ None
+  | Decoder.Read xs p c ↦ cond ((not (eqb p 1)) && (eqb c 0)) (Some xs) None
+  ]
+
+abbrev pub decode : List ℕ → Option (List ℕ)
+decode xs = finish (scan xs)

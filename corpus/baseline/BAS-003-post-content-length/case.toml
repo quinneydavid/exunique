@@ -1,0 +1,8 @@
+id               = "BAS-003"
+title            = "POST with Content-Length body"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 9112 §6.3", "SPEC §A5.5"]
+tags             = ["baseline", "framing", "content-length"]
+source           = 'POST /login HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nhello'
+canonical_source = 'POST /login HTTP/1.1\r\nhost: example.com\r\ncontent-length: 5\r\n\r\nhello'

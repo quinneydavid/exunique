@@ -1,0 +1,96 @@
+-- Lemmas for proving fields::split against Grammar.FieldLine.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.safereq_core.crate.proofs.Head use slice-empty, slice-step
+from Rattle.safereq_core.specs.Code use slice
+from Rattle.safereq_core.specs.Grammar use AllOf, FieldValue, StartsIn, is_field_vchar, is_ws
+from native.List use drop, drop-drop, drop-take, get_elem?, take, take-add
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], reverse, reverse-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub between-eq-slice : (xs : List ℕ) (s e : ℕ) → drop s (take e xs) ≡ slice xs s e
+between-eq-slice xs s e = drop-take s e xs
+
+pub slice-split : (xs : List ℕ) (s m e : ℕ) → s ≤ m → m ≤ e
+  → slice xs s e ≡ slice xs s m ++ slice xs m e
+slice-split xs s m e hsm hme =
+  let e1 : e - s ≡ (m - s) + (e - m) = omega in
+  let e2 : s + (m - s) ≡ m = omega in
+  ap (λ n. take n (drop s xs)) e1
+  ∙ take-add (m - s) (e - m) (drop s xs)
+  ∙ ap (λ l. slice xs s m ++ take (e - m) l) (drop-drop (m - s) s xs ∙ ap (λ n. drop n xs) e2)
+
+pub slice-singleton : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x
+  → slice xs i (i + 1) ≡ [ x ]
+slice-singleton xs i x hx =
+  slice-step xs i i x omega hx ∙ ap (λ l. l ++ [ x ]) (slice-empty xs i)
+
+pub slice-cons : (xs : List ℕ) (s e x : ℕ) → s < e → get_elem? xs s ≡ some x
+  → slice xs s e ≡ x ∷ slice xs (s + 1) e
+slice-cons xs s e x hse hx =
+  slice-split xs s (s + 1) e omega omega
+  ∙ ap (λ l. l ++ slice xs (s + 1) e) (slice-singleton xs s x hx)
+
+pub slice-snoc : (xs : List ℕ) (s e x : ℕ) → s < e → get_elem? xs (e - 1) ≡ some x
+  → slice xs s e ≡ slice xs s (e - 1) ++ [ x ]
+slice-snoc xs s e x hse hx =
+  let e1 : e ≡ (e - 1) + 1 = omega in
+  ap (slice xs s) e1 ∙ slice-step xs s (e - 1) x omega hx
+
+pub field-line-split : (xs : List ℕ) (s colon vs ve e : ℕ)
+  → s ≤ colon → colon < vs → vs ≤ ve → ve ≤ e
+  → get_elem? xs colon ≡ some 58
+  → slice xs s e ≡ slice xs s colon ++ (58 ∷ (slice xs (colon + 1) vs ++ (slice xs vs ve ++ slice xs ve e)))
+field-line-split xs s colon vs ve e hsc hcv hsv hve h58 =
+  slice-split xs s colon e hsc omega
+  ∙ ap (λ l. slice xs s colon ++ l) (
+      slice-cons xs colon e 58 omega h58
+      ∙ ap (λ l. 58 ∷ l) (
+          slice-split xs (colon + 1) vs e omega omega
+          ∙ ap (λ l. slice xs (colon + 1) vs ++ l) (slice-split xs vs ve e hsv hve)
+        )
+    )
+
+pub AllOf-last : (p : ℕ → Bool) (xs : List ℕ) (x : ℕ) → AllOf p (xs ++ [ x ]) → p x ≡ true
+AllOf-last p [] x h = h.0
+AllOf-last p (_ ∷ ys) x h = AllOf-last p ys x h.1
+
+pub field-value-from-bounds : (compat : Bool) (xs : List ℕ) (vs ve : ℕ)
+  → vs ≤ ve
+  → AllOf (λ x. is_field_vchar compat x || is_ws x) (slice xs vs ve)
+  → (vs < ve → (x : ℕ) × (get_elem? xs vs ≡ some x) × (is_ws x ≡ false))
+  → (vs < ve → (y : ℕ) × (get_elem? xs (ve - 1) ≡ some y) × (is_ws y ≡ false))
+  → FieldValue compat (slice xs vs ve)
+field-value-from-bounds compat xs vs ve hle hall hfirst hlast =
+  let cases : (vs ≡ ve) ⊎ (vs < ve) = omega in
+  elim cases [
+    inl eq ↦
+      let hnil : slice xs vs ve ≡ [] = ap (slice xs vs) (sym eq) ∙ slice-empty xs vs in
+      (
+        hall,
+        subst (StartsIn (is_field_vchar compat)) (sym hnil) tt,
+        subst (λ l. StartsIn (is_field_vchar compat) (reverse l)) (sym hnil) tt
+      )
+  | inr lt ↦
+      let (x, hx, hnowsx) = hfirst lt in
+      let (y, hy, hnowsy) = hlast lt in
+      let hcons : slice xs vs ve ≡ x ∷ slice xs (vs + 1) ve = slice-cons xs vs ve x lt hx in
+      let hall_cons : AllOf (λ z. is_field_vchar compat z || is_ws z) (x ∷ slice xs (vs + 1) ve) =
+        subst (AllOf (λ z. is_field_vchar compat z || is_ws z)) hcons hall in
+      let hx_vc : is_field_vchar compat x ≡ true = grind_qf (hall_cons.0, hnowsx) in
+      let hstart : StartsIn (is_field_vchar compat) (slice xs vs ve) =
+        subst (StartsIn (is_field_vchar compat)) (sym hcons) hx_vc in
+      let hsnoc : slice xs vs ve ≡ slice xs vs (ve - 1) ++ [ y ] = slice-snoc xs vs ve y lt hy in
+      let hall_snoc : AllOf (λ z. is_field_vchar compat z || is_ws z) (slice xs vs (ve - 1) ++ [ y ]) =
+        subst (AllOf (λ z. is_field_vchar compat z || is_ws z)) hsnoc hall in
+      let hy_or : (is_field_vchar compat y || is_ws y) ≡ true =
+        AllOf-last (λ z. is_field_vchar compat z || is_ws z) (slice xs vs (ve - 1)) y hall_snoc in
+      let hy_vc : is_field_vchar compat y ≡ true = grind_qf (hy_or, hnowsy) in
+      let hrev : reverse (slice xs vs ve) ≡ y ∷ reverse (slice xs vs (ve - 1)) =
+        ap reverse hsnoc ∙ reverse-append (slice xs vs (ve - 1)) [ y ] in
+      let hend : StartsIn (is_field_vchar compat) (reverse (slice xs vs ve)) =
+        subst (StartsIn (is_field_vchar compat)) (sym hrev) hy_vc in
+      (hall, hstart, hend)
+  ]

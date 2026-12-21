@@ -1,0 +1,198 @@
+-- Ordered allowlist over the decoded RequestView. Denials never resume the search.
+from text.TextBytes use bytes
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.safereq_core.specs.Grammar use same, lowered
+from Rattle.safereq_mediation.types use access-Auth as Auth
+from Rattle.safereq_mediation.types use DenyReason, Policy, Rule, Requirement, token-Verified as Verified,
+  json-Entry as Entry, json-Value as Value
+from Rattle.safereq_core.types use view-RequestView as RequestView
+from Rattle.safereq_mediation.specs.Token use verify, ValidToken
+from Rattle.safereq_mediation.specs.Json use equal, lookup
+
+abbrev pub PolicyOk : Policy → Type 0
+PolicyOk p = 32 ≤ length p.key
+
+abbrev pub found : List ℕ → Bool → List ℕ → Bool
+found name st x = st || (equal x name)
+
+abbrev pub contains_from : List ℕ → Bool → List (List ℕ) → Bool
+contains_from name st [] = st
+contains_from name st (x ∷ xs) = contains_from name (found name st x) xs
+
+abbrev pub contains : List ℕ → List (List ℕ) → Bool
+contains name xs = contains_from name false xs
+
+abbrev pub included : List (List ℕ) → Bool → List ℕ → Bool
+included offered st x = st && (contains x offered)
+
+abbrev pub subset_from : List (List ℕ) → Bool → List (List ℕ) → Bool
+subset_from offered st [] = st
+subset_from offered st (x ∷ xs) = subset_from offered (included offered st x) xs
+
+abbrev pub subset : List (List ℕ) → List (List ℕ) → Bool
+subset offered xs = subset_from offered true xs
+
+abbrev pub audience : List ℕ → Value → Bool
+audience aud v =
+  elim v [
+    Value.Text t ↦ equal t aud
+  | Value.Strings a ↦ contains aud a
+  | Value.Number n ↦ false
+  | Value.Other ↦ false
+  ]
+
+abbrev pub aud_ok : List ℕ → Option Value → Bool
+aud_ok aud v =
+  elim v [
+    None ↦ false
+  | Some x ↦ audience aud x
+  ]
+
+abbrev pub roles_ok : List (List ℕ) → Value → Bool
+roles_ok roles v =
+  elim v [
+    Value.Text t ↦ false
+  | Value.Strings a ↦ subset a roles
+  | Value.Number n ↦ false
+  | Value.Other ↦ false
+  ]
+
+abbrev pub granted : List (List ℕ) → Option Value → Bool
+granted roles v =
+  elim v [
+    None ↦ eqb (length roles) 0
+  | Some x ↦ roles_ok roles x
+  ]
+
+unfoldable pub permits : List ℕ → List (List ℕ) → List Entry → Bool
+permits aud roles claims =
+  (aud_ok aud (lookup (bytes "aud") claims)) && (granted roles (lookup (bytes "roles") claims))
+
+abbrev pub aligned : List (List ℕ) → List (List ℕ) → ℕ → Bool
+aligned pre path zero = true
+aligned pre path (suc i) = aligned pre path i && equal (get_or pre i []) (get_or path i [])
+
+abbrev pub prefix : List (List ℕ) → List (List ℕ) → Bool
+prefix pre path = leb (length pre) (length path) && aligned pre path (length pre)
+
+abbrev pub matches : RequestView → Rule → Bool
+matches view rule = (contains view.method rule.methods) && (prefix rule.prefix view.path)
+
+abbrev pub first : RequestView → List Rule → Option Rule
+first view [] = None
+first view (rule ∷ rest) = cond (matches view rule) (Some rule) (first view rest)
+
+abbrev pub authorization : List ℕ → Bool
+authorization name = equal name (bytes "authorization")
+
+abbrev pub another : Auth → List ℕ → Auth
+another st value =
+  elim st [
+    Auth.Missing ↦ Auth.Single value
+  | Auth.Single t ↦ Auth.Invalid
+  | Auth.Invalid ↦ Auth.Invalid
+  ]
+
+abbrev pub observe : Auth → (List ℕ × List ℕ) → Auth
+observe st field = cond (authorization field.0) (another st field.1) st
+
+abbrev pub credentials_from : Auth → List (List ℕ × List ℕ) → Auth
+credentials_from st [] = st
+credentials_from st (x ∷ xs) = credentials_from (observe st x) xs
+
+abbrev pub credentials : List (List ℕ × List ℕ) → Auth
+credentials xs = credentials_from Auth.Missing xs
+
+abbrev pub strip : List (List ℕ × List ℕ) → List (List ℕ × List ℕ)
+strip [] = []
+strip (field ∷ rest) = cond (authorization field.0) [] [ field ] ++ strip rest
+
+abbrev pub strip_authorization : RequestView → RequestView
+strip_authorization view = record view { fields = strip view.fields }
+
+abbrev pub scheme : List ℕ → Bool
+scheme value = same (lowered value) (lowered (bytes "Bearer "))
+
+abbrev pub extract : List ℕ → Auth
+extract value =
+  cond (ltb 7 (length value) && scheme (take 7 value)) (Auth.Single (drop 7 value)) Auth.Invalid
+
+abbrev pub bearer : Auth → Auth
+bearer a =
+  elim a [
+    Auth.Missing ↦ Auth.Missing
+  | Auth.Invalid ↦ Auth.Invalid
+  | Auth.Single v ↦ extract v
+  ]
+
+unfoldable pub authorized : List ℕ → List (List ℕ) → Verified → Option DenyReason
+authorized aud roles v =
+  elim v [
+    Verified.Bad ↦ Some DenyReason.BadToken
+  | Verified.Expired ↦ Some DenyReason.Expired
+  | Verified.Claims ms ↦ cond (permits aud roles ms) None (Some DenyReason.Forbidden)
+  ]
+
+unfoldable pub require : List ℕ → ℕ → List ℕ → List (List ℕ) → Auth → Option DenyReason
+require key now aud roles a =
+  elim a [
+    Auth.Missing ↦ Some DenyReason.MissingToken
+  | Auth.Invalid ↦ Some DenyReason.BadToken
+  | Auth.Single t ↦ authorized aud roles (verify key now t)
+  ]
+
+abbrev pub enforce : List ℕ → ℕ → RequestView → Requirement → Option DenyReason
+enforce key now view req =
+  elim req [
+    Requirement.Public ↦ None
+  | Requirement.Token aud roles ↦ require key now aud roles (bearer (credentials view.fields))
+  ]
+
+abbrev pub reason : List ℕ → ℕ → RequestView → Option Rule → Option DenyReason
+reason key now view rule =
+  elim rule [
+    None ↦ Some DenyReason.NoRule
+  | Some r ↦ enforce key now view r.requirement
+  ]
+
+abbrev pub status : DenyReason → ℕ
+status reason =
+  elim reason [
+    DenyReason.Forbidden ↦ 403
+  | DenyReason.NoRule ↦ 403
+  | DenyReason.MissingToken ↦ 401
+  | DenyReason.BadToken ↦ 401
+  | DenyReason.Expired ↦ 401
+  ]
+
+abbrev pub FirstRule : Policy → RequestView → Option Rule
+FirstRule p view = first view p.rules
+
+abbrev pub BearerOf : RequestView → List ℕ → Type 0
+BearerOf view t = bearer (credentials view.fields) ≡ Auth.Single t
+
+abbrev pub Permits : Rule → List Entry → Type 0
+Permits r claims = elim r.requirement [
+  Requirement.Public ↦ ⊥
+  | Requirement.Token aud roles ↦ permits aud roles claims ≡ true
+]
+
+abbrev pub Allowed : Policy → RequestView → ℕ → Type 0
+Allowed p view now = (r : Rule) × (FirstRule p view ≡ Some r) ×
+    ((r.requirement ≡ Requirement.Public) ⊎
+     ((t : List ℕ) × (claims : List Entry) × BearerOf view t × ValidToken p.key now t claims × Permits r claims))
+
+abbrev pub refusal : Policy → RequestView → ℕ → Option DenyReason
+refusal p view now = reason p.key now view (FirstRule p view)
+
+abbrev pub code : DenyReason → List ℕ
+code DenyReason.NoRule = bytes "no_rule"
+code DenyReason.MissingToken = bytes "missing_token"
+code DenyReason.BadToken = bytes "bad_token"
+code DenyReason.Expired = bytes "expired"
+code DenyReason.Forbidden = bytes "forbidden"

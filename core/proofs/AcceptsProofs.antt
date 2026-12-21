@@ -1,0 +1,956 @@
+-- Lemmas for proving §B3 (`Accepts` and `normalize_view`), plus bridge lemmas from `Accepts` to `Target`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Iterator use values
+from Rattle.safereq_core.crate.proofs.Canon use
+  Filled-snoc, ItemsOk-snoc, mk-CanonicalPath-slashed, mk-CanonicalPath-trailing, mk-CanonicalQuery
+from Rattle.safereq_core.crate.proofs.Framing use same-eq, same-false-of-ne, same-of-eq, same-refl
+from Rattle.safereq_core.crate.proofs.Head use slice-step
+from Rattle.safereq_core.crate.proofs.Hosts use lowered-decimal
+from Rattle.safereq_core.specs.Accepts use
+  Accepts, BodyFits, CONNECT, CanonFits, LinesFit, ProfileOk, TRACE, View, all_of, canonical_lines, decode, encoded_ok, escape_allowed,
+  escape_value, escapes_ok, field_line_text, field_ok, fields_ok, forwarding_allowed,
+  forwarding_names, head_bytes, host_name, host_values, is_dot, kept, map_list, map_value, member,
+  names_distinct, norm_escape, normalize, override_names, param_ok, params_ok, path_ok, path_view,
+  query_canonical, query_ok, query_view, segment_ok, singletons_ok, stripped_names
+from Rattle.safereq_core.specs.Canonical use content_length_prefix, decimal
+from Rattle.safereq_core.specs.Code use line_text, line_texts, slice
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, Body, Filled, Framing, Param, Parse, StartsIn, chunked, content_length, hex_digit, is_hexdig,
+  is_unreserved, length_of, lowered, more_params, no_body, param_text, refused, same, slashed,
+  transfer_encoding
+from Rattle.safereq_core.specs.Helpers use all_segments_ok, joined_params, lowered_names, norm_params
+from Rattle.safereq_core.specs.Host use Port
+from Rattle.safereq_core.specs.Target use
+  CanonicalPath, CanonicalQuery, Distinct, Item, ItemOk, ItemsCanonical, ItemsOk, NotDot,
+  ParamOk as CanonParamOk, ParamsOk, Segment, SegmentsOk, escape_ok, escaped, is_literal_normal,
+  item_text, items_text, items_value, names, no_double, plain, segment_plain, upper_hex, utf8_ok,
+  value_plain
+from Rattle.safereq_core.types use head-Line, profile-ClientForwarding, profile-Limits, profile-Profile
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb
+from native.List use get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- §A3. An accepted method belongs to the validated list, which excludes CONNECT and TRACE.
+pub accepted-method : (prof : profile-Profile) (input : List ℕ) (p : Parse) (canon : List ℕ)
+  → ProfileOk prof → Accepts prof input p canon → (p.method ≢ CONNECT) × (p.method ≢ TRACE)
+accepted-method prof input p canon ok acc =
+  (λ eq. grind only (eq, acc.8, ok.1), λ eq. grind only (eq, acc.8, ok.2))
+
+-- `values` and `member` (for `profile` and `fields`).
+
+pub values-snoc : {A : Type 0} (xs : List (RefValue A)) (x : RefValue A)
+  → values (xs ++ [ x ]) ≡ values xs ++ [ x.now ]
+values-snoc [] _ = refl
+values-snoc (y ∷ ys) x = ap (λ r. y.now ∷ r) (values-snoc ys x)
+
+pub member-append : (x : List ℕ) (xs ys : List (List ℕ))
+  → member x (xs ++ ys) ≡ (member x xs || member x ys)
+member-append x [] ys = refl
+member-append x (y ∷ xs) ys = grind (member-append x xs ys)
+
+pub member-snoc-hit : (x y : List ℕ) (xs : List (List ℕ))
+  → x ≡ y → member x (xs ++ [ y ]) ≡ true
+member-snoc-hit x y xs hxy =
+  member-append x xs [ y ]
+  ∙ ap (λ b. member x xs || (b || false)) (same-of-eq x y hxy)
+  ∙ grind
+
+pub member-snoc-miss : (x y : List ℕ) (xs : List (List ℕ))
+  → (x ≡ y → ⊥) → member x (xs ++ [ y ]) ≡ member x xs
+member-snoc-miss x y xs hne =
+  member-append x xs [ y ]
+  ∙ ap (λ b. member x xs || (b || false)) (same-false-of-ne x y hne)
+  ∙ grind
+
+pub member-of-get_elem? : (x : List ℕ) (xs : List (List ℕ)) (i : ℕ)
+  → get_elem? xs i ≡ some x → member x xs ≡ true
+member-of-get_elem? x [] _ h = absurd (grind only h)
+member-of-get_elem? x (y ∷ ys) zero h =
+  let hxy : x ≡ y = sym (grind only h) in
+  ap (λ b. b || member x ys) (same-of-eq x y hxy)
+member-of-get_elem? x (y ∷ ys) (suc j) h =
+  ap (λ b. same x y || b) (member-of-get_elem? x ys j h) ∙ grind
+
+pub member-of-values-get_elem? : (x : List ℕ) (xs : List (RefValue (List ℕ))) (i : ℕ) (r : RefValue (List ℕ))
+  → get_elem? xs i ≡ some r → r.now ≡ x → member x (values xs) ≡ true
+member-of-values-get_elem? x [] _ _ h _ = absurd (grind only h)
+member-of-values-get_elem? x (y ∷ ys) zero r h hr =
+  let hy : y ≡ r = grind only h in
+  let hxy : x ≡ y.now = sym hr ∙ ap (λ (z : RefValue (List ℕ)). z.now) (sym hy) in
+  ap (λ b. b || member x (values ys)) (same-of-eq x y.now hxy)
+member-of-values-get_elem? x (y ∷ ys) (suc j) r h hr =
+  ap (λ b. same x y.now || b) (member-of-values-get_elem? x ys j r h hr) ∙ grind
+
+-- `LinesFit` and `head_bytes` (for `head::lex`).
+
+pub length-line_texts : (inp : List ℕ) (ls : List head-Line) → length (line_texts inp ls) ≡ length ls
+length-line_texts _ [] = refl
+length-line_texts inp (_ ∷ ls) = ap suc (length-line_texts inp ls)
+
+pub head_bytes-snoc : (fls : List (List ℕ)) (l : List ℕ)
+  → head_bytes (fls ++ [ l ]) ≡ head_bytes fls + (length l + 2)
+head_bytes-snoc [] l = omega
+head_bytes-snoc (x ∷ xs) l =
+  ap (λ n. length x + 2 + n) (head_bytes-snoc xs l) ∙ omega
+
+pub LinesFit-empty : (lim : profile-Limits) (rl : List ℕ)
+  → length rl ≤ lim.max_request_line → LinesFit lim rl []
+LinesFit-empty lim rl hrl = (hrl, tt, omega, omega)
+
+pub LinesFit-snoc : (lim : profile-Limits) (rl : List ℕ) (fls : List (List ℕ)) (l : List ℕ)
+  → LinesFit lim rl fls
+  → length l ≤ lim.max_field_line
+  → length fls + 1 ≤ lim.max_header_count
+  → head_bytes fls + (length l + 2) ≤ lim.max_header_bytes
+  → LinesFit lim rl (fls ++ [ l ])
+LinesFit-snoc lim rl [] l hfit hl hcnt hbytes =
+  (hfit.0, (hl, tt), omega hcnt, omega hbytes)
+LinesFit-snoc lim rl (x ∷ xs) l hfit hl hcnt hbytes =
+  let ih = LinesFit-snoc lim rl xs l
+    (hfit.0, hfit.1.1, omega hfit.2, omega hfit.3)
+    hl (omega hcnt) (omega hbytes) in
+  (hfit.0,
+   (hfit.1.0, ih.1),
+   omega (length-append (x ∷ xs) [ l ], hcnt),
+   subst (λ n. n ≤ lim.max_header_bytes) (sym (head_bytes-snoc (x ∷ xs) l)) hbytes)
+
+-- `Port`, `lowered`, `take`, and `StartsIn` (for `host::parse`).
+
+pub lowered-Port : (p : List ℕ) → Port p → lowered p ≡ p
+lowered-Port [] _ = refl
+lowered-Port (x ∷ xs) (n, _, _, heq) =
+  ap lowered heq ∙ ap (λ d. 58 ∷ d) (lowered-decimal n) ∙ sym heq
+
+pub take-length-append : {A : Type 0} (xs ys : List A) → take (length xs) (xs ++ ys) ≡ xs
+take-length-append [] _ = refl
+take-length-append (x ∷ xs) ys = ap (λ r. x ∷ r) (take-length-append xs ys)
+
+pub StartsIn-of-get_elem?-0 : (p : ℕ → Bool) (xs : List ℕ) (x : ℕ)
+  → get_elem? xs 0 ≡ some x → p x ≡ true → StartsIn p xs
+StartsIn-of-get_elem?-0 _ [] _ h _ = absurd (grind only h)
+StartsIn-of-get_elem?-0 p (y ∷ _) x h hp =
+  let hxy : y ≡ x = grind only h in
+  ap p hxy ∙ hp
+
+pub not-StartsIn-of-get_elem?-0 : (p : ℕ → Bool) (xs : List ℕ) (x : ℕ)
+  → get_elem? xs 0 ≡ some x → p x ≡ false → StartsIn p xs → ⊥
+not-StartsIn-of-get_elem?-0 _ [] _ h _ _ = absurd (grind only h)
+not-StartsIn-of-get_elem?-0 p (y ∷ _) x h hp hs =
+  let hxy : y ≡ x = grind only h in
+  absurd (grind only (hs, hxy, hp))
+
+-- `fields` helpers (`lowered_names`, `host_values`, `singletons_ok`, `fields_ok`, `kept`).
+
+pub lowered_names-snoc : (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → lowered_names (fs ++ [ (raw, val) ]) ≡ lowered_names fs ++ [ lowered raw ]
+lowered_names-snoc [] _ _ = refl
+lowered_names-snoc ((n, _) ∷ fs) raw val = ap (λ r. lowered n ∷ r) (lowered_names-snoc fs raw val)
+
+pub host_values-append : (xs ys : List (List ℕ × List ℕ))
+  → host_values (xs ++ ys) ≡ host_values xs ++ host_values ys
+host_values-append [] ys = refl
+host_values-append ((n, v) ∷ xs) ys = go (same (lowered n) host_name) (host_values-append xs ys)
+  where
+    go : (b : Bool)
+      → host_values (xs ++ ys) ≡ host_values xs ++ host_values ys
+      → cond b (v ∷ host_values (xs ++ ys)) (host_values (xs ++ ys))
+      ≡ cond b (v ∷ host_values xs) (host_values xs) ++ host_values ys
+    go true ih = ap (λ r. v ∷ r) ih
+    go false ih = ih
+
+pub host_values-snoc-hit : (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → lowered raw ≡ host_name → host_values (fs ++ [ (raw, val) ]) ≡ host_values fs ++ [ val ]
+host_values-snoc-hit fs raw val h =
+  host_values-append fs [ (raw, val) ]
+  ∙ ap (λ b. host_values fs ++ cond b [ val ] []) (same-of-eq (lowered raw) host_name h)
+
+pub host_values-snoc-miss : (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → (lowered raw ≡ host_name → ⊥) → host_values (fs ++ [ (raw, val) ]) ≡ host_values fs
+host_values-snoc-miss fs raw val hne =
+  host_values-append fs [ (raw, val) ]
+  ∙ ap (λ b. host_values fs ++ cond b [ val ] []) (same-false-of-ne (lowered raw) host_name hne)
+  ∙ append-nil (host_values fs)
+
+pub host_values-nil-of-not-member : (fs : List (List ℕ × List ℕ))
+  → member host_name (lowered_names fs) ≡ false → host_values fs ≡ []
+host_values-nil-of-not-member [] _ = refl
+host_values-nil-of-not-member ((n, v) ∷ fs) hm =
+  let hne : lowered n ≡ host_name → ⊥ = λ heq.
+    let hsame : same host_name (lowered n) ≡ true = same-of-eq host_name (lowered n) (sym heq) in
+    grind only (hm, hsame) in
+  let hrest : member host_name (lowered_names fs) ≡ false = grind only hm in
+  ap (λ b. cond b (v ∷ host_values fs) (host_values fs)) (same-false-of-ne (lowered n) host_name hne)
+  ∙ host_values-nil-of-not-member fs hrest
+
+-- `singletons_ok` snoc lemma.
+
+named_field : List ℕ → List (List ℕ × List ℕ) → Bool
+named_field m [] = false
+named_field m ((k, _) ∷ rs) = same m (lowered k) || named_field m rs
+
+named_field-eq-member : (m : List ℕ) (fs : List (List ℕ × List ℕ))
+  → named_field m fs ≡ member m (lowered_names fs)
+unfolding named_field
+named_field-eq-member m [] = refl
+named_field-eq-member m ((k, _) ∷ rs) = ap (λ b. same m (lowered k) || b) (named_field-eq-member m rs)
+
+named_field-snoc : (m : List ℕ) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → named_field m (fs ++ [ (raw, val) ]) ≡ (named_field m fs || same m (lowered raw))
+unfolding named_field
+named_field-snoc m [] raw val = grind
+named_field-snoc m ((k, _) ∷ rs) raw val =
+  ap (λ b. same m (lowered k) || b) (named_field-snoc m rs raw val) ∙ grind
+
+singletons_ok_aux : List (List ℕ) → List (List ℕ × List ℕ) → Bool
+singletons_ok_aux _ [] = true
+singletons_ok_aux singles ((n, _) ∷ rs) =
+  (not (member (lowered n) singles) || not (named_field (lowered n) rs)) && singletons_ok_aux singles rs
+
+singletons_ok-eq : (singles : List (List ℕ)) (fs : List (List ℕ × List ℕ))
+  → singletons_ok singles fs ≡ singletons_ok_aux singles fs
+unfolding named_field singletons_ok_aux
+singletons_ok-eq singles [] = refl
+singletons_ok-eq singles ((n, v) ∷ rs) =
+  let h : named_field (lowered n) rs ≡ named_spec (lowered n) rs = aux (lowered n) rs in
+  grind only (h, singletons_ok-eq singles rs)
+  where
+    named_spec : List ℕ → List (List ℕ × List ℕ) → Bool
+    named_spec m [] = false
+    named_spec m ((k, _) ∷ xs) = same m (lowered k) || named_spec m xs
+    aux : (m : List ℕ) (xs : List (List ℕ × List ℕ)) → named_field m xs ≡ named_spec m xs
+    aux m [] = refl
+    aux m ((k, _) ∷ xs) = ap (λ b. same m (lowered k) || b) (aux m xs)
+
+pub singletons_ok-snoc : (singles : List (List ℕ)) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → singletons_ok singles fs ≡ true
+  → ((member (lowered raw) singles ≡ false) ⊎ (member (lowered raw) (lowered_names fs) ≡ false))
+  → singletons_ok singles (fs ++ [ (raw, val) ]) ≡ true
+unfolding singletons_ok_aux
+singletons_ok-snoc singles [] raw val _ _ = grind
+singletons_ok-snoc singles ((k, w) ∷ rs) raw val hok hcond =
+  let h0 : (not (member (lowered k) singles) || not (named_field (lowered k) rs)) ≡ true =
+    grind only (sym (singletons_ok-eq singles ((k, w) ∷ rs)), hok) in
+  let hrest : singletons_ok singles rs ≡ true = grind only hok in
+  let hcond' : (member (lowered raw) singles ≡ false) ⊎ (member (lowered raw) (lowered_names rs) ≡ false) =
+    elim hcond [
+      inl hs ↦ inl hs
+    | inr hm ↦ inr (grind only hm)
+    ] in
+  let ih = singletons_ok-snoc singles rs raw val hrest hcond' in
+  let h0' : (not (member (lowered k) singles) || not (named_field (lowered k) (rs ++ [ (raw, val) ]))) ≡ true =
+    let hsnoc = named_field-snoc (lowered k) rs raw val in
+    elim (same (lowered k) (lowered raw)) as (λ b. same (lowered k) (lowered raw) ≡ b → (not (member (lowered k) singles) || not (named_field (lowered k) (rs ++ [ (raw, val) ]))) ≡ true) [
+      false ↦ λ hf. grind only (h0, hsnoc, hf)
+    | true ↦ λ ht.
+        let heq : lowered k ≡ lowered raw = same-eq (lowered k) (lowered raw) ht in
+        elim hcond [
+          inl hs ↦
+            let hks : member (lowered k) singles ≡ false = ap (λ x. member x singles) heq ∙ hs in
+            grind only hks
+        | inr hm ↦
+            let hs_rk : same (lowered raw) (lowered k) ≡ true = same-of-eq (lowered raw) (lowered k) (sym heq) in
+            absurd (grind only (hm, hs_rk))
+        ]
+    ] refl in
+  let hstep = singletons_ok-eq singles ((k, w) ∷ (rs ++ [ (raw, val) ])) in
+  let hrest_eq = singletons_ok-eq singles (rs ++ [ (raw, val) ]) in
+  grind only (hstep, hrest_eq, h0', ih)
+
+pub fields_ok-snoc : (fwd : profile-ClientForwarding) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → fields_ok fwd fs ≡ true
+  → field_ok fwd (lowered raw) val ≡ true
+  → fields_ok fwd (fs ++ [ (raw, val) ]) ≡ true
+fields_ok-snoc fwd [] raw val _ h = grind only h
+fields_ok-snoc fwd ((k, w) ∷ rs) raw val hok h =
+  grind only (hok, fields_ok-snoc fwd rs raw val (grind only hok) h)
+
+abbrev pub strips_of : profile-ClientForwarding → Bool
+strips_of f = elim f [
+    profile-ClientForwarding.Strip ↦ true
+  | profile-ClientForwarding.Reject ↦ false
+  | profile-ClientForwarding.Preserve ↦ false ]
+
+pub kept-snoc : (fwd : profile-ClientForwarding) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → kept fwd (fs ++ [ (raw, val) ])
+  ≡ cond (member (lowered raw) stripped_names || (member (lowered raw) forwarding_names && strips_of fwd))
+      (kept fwd fs)
+      (kept fwd fs ++ [ (lowered raw, val) ])
+kept-snoc fwd [] raw val =
+  elim fwd [
+    profile-ClientForwarding.Strip ↦ grind
+  | profile-ClientForwarding.Reject ↦ grind
+  | profile-ClientForwarding.Preserve ↦ grind
+  ]
+kept-snoc fwd ((k, w) ∷ rs) raw val =
+  let ih = kept-snoc fwd rs raw val in
+  elim fwd [
+    profile-ClientForwarding.Strip ↦ grind only ih
+  | profile-ClientForwarding.Reject ↦ grind only ih
+  | profile-ClientForwarding.Preserve ↦ grind only ih
+  ]
+
+-- Concrete `field_ok` and `forwarding_names` lemmas for `fields::check_fields`.
+
+abbrev pub connection_name : List ℕ
+connection_name = 99 ∷ 111 ∷ 110 ∷ 110 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
+abbrev pub upgrade_name : List ℕ
+upgrade_name = 117 ∷ 112 ∷ 103 ∷ 114 ∷ 97 ∷ 100 ∷ 101 ∷ []
+
+abbrev pub expect_name : List ℕ
+expect_name = 101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ []
+
+abbrev pub te_name : List ℕ
+te_name = 116 ∷ 101 ∷ []
+
+pub field_ok-host : (fwd : profile-ClientForwarding) (v : List ℕ) → field_ok fwd host_name v ≡ true
+field_ok-host _ _ = refl
+
+pub field_ok-cl : (fwd : profile-ClientForwarding) (v : List ℕ) → field_ok fwd content_length v ≡ true
+field_ok-cl _ _ = refl
+
+pub field_ok-transfer_encoding : (fwd : profile-ClientForwarding) (v : List ℕ) → field_ok fwd transfer_encoding v ≡ true
+field_ok-transfer_encoding _ _ = refl
+
+pub field_ok-connection : (fwd : profile-ClientForwarding) (v : List ℕ)
+  → ((same (lowered v) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ []) ≡ true)
+     ⊎ (same (lowered v) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []) ≡ true))
+  → field_ok fwd connection_name v ≡ true
+field_ok-connection _ _ h = elim h [ inl h1 ↦ grind only h1 | inr h2 ↦ grind only h2 ]
+
+pub field_ok-expect : (fwd : profile-ClientForwarding) (v : List ℕ)
+  → same (lowered v) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ []) ≡ true
+  → field_ok fwd expect_name v ≡ true
+field_ok-expect _ _ h = grind only h
+
+pub field_ok-te : (fwd : profile-ClientForwarding) (v : List ℕ)
+  → same (lowered v) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ []) ≡ true
+  → field_ok fwd te_name v ≡ true
+field_ok-te _ _ h = grind only h
+
+pub field_ok-other : (fwd : profile-ClientForwarding) (n v : List ℕ)
+  → (n ≡ connection_name → ⊥)
+  → (n ≡ upgrade_name → ⊥)
+  → (n ≡ expect_name → ⊥)
+  → (n ≡ te_name → ⊥)
+  → member n override_names ≡ false
+  → ((member n forwarding_names ≡ false) ⊎ (forwarding_allowed fwd ≡ true))
+  → field_ok fwd n v ≡ true
+field_ok-other fwd n v hconn hupg hexp hte hov hfwd =
+  let h1 = same-false-of-ne n connection_name hconn in
+  let h2 = same-false-of-ne n upgrade_name hupg in
+  let h3 = same-false-of-ne n expect_name hexp in
+  let h4 = same-false-of-ne n te_name hte in
+  elim hfwd [
+    inl hf ↦ grind only (h1, h2, h3, h4, hov, hf)
+  | inr ha ↦ grind only (h1, h2, h3, h4, hov, ha)
+  ]
+
+pub forwarding-host : member host_name forwarding_names ≡ false
+forwarding-host = refl
+
+pub forwarding-cl : member content_length forwarding_names ≡ false
+forwarding-cl = refl
+
+pub forwarding-transfer_encoding : member transfer_encoding forwarding_names ≡ false
+forwarding-transfer_encoding = refl
+
+pub forwarding-connection : member connection_name forwarding_names ≡ false
+forwarding-connection = refl
+
+pub forwarding-expect : member expect_name forwarding_names ≡ false
+forwarding-expect = refl
+
+pub forwarding-te : member te_name forwarding_names ≡ false
+forwarding-te = refl
+
+-- `escapes_ok`, `decode`, `normalize` append lemmas (for `target::decode`).
+
+pub slice-step-3 : (xs : List ℕ) (s k a b c : ℕ)
+  → s ≤ k
+  → get_elem? xs k ≡ some a
+  → get_elem? xs (k + 1) ≡ some b
+  → get_elem? xs (k + 2) ≡ some c
+  → slice xs s (k + 3) ≡ slice xs s k ++ (a ∷ (b ∷ (c ∷ [])))
+slice-step-3 xs s k a b c hsk ha hb hc =
+  let e1 : k + 3 ≡ (k + 2) + 1 = omega in
+  let e2 : k + 2 ≡ (k + 1) + 1 = omega in
+  ap (slice xs s) e1
+  ∙ slice-step xs s (k + 2) c omega hc
+  ∙ ap (λ l. l ++ [ c ]) (ap (slice xs s) e2 ∙ slice-step xs s (k + 1) b omega hb)
+  ∙ ap (λ l. (l ++ [ b ]) ++ [ c ]) (slice-step xs s k a hsk ha)
+  ∙ append_assoc (slice xs s k ++ [ a ]) [ b ] [ c ]
+  ∙ append_assoc (slice xs s k) [ a ] (b ∷ (c ∷ []))
+
+pub not-same-nil-of-Filled : (xs : List ℕ) → Filled xs → not (same xs []) ≡ true
+not-same-nil-of-Filled [] hf = absurd hf
+not-same-nil-of-Filled (_ ∷ _) _ = refl
+
+pub segment_ok-of-encoded : (compat : Bool) (s : List ℕ)
+  → Filled s
+  → encoded_ok compat true s ≡ true
+  → (decode s ≢ 46 ∷ [])
+  → (decode s ≢ 46 ∷ (46 ∷ []))
+  → segment_ok compat s ≡ true
+segment_ok-of-encoded _ [] hf _ _ _ = absurd hf
+segment_ok-of-encoded compat (x ∷ xs) _ henc h1 h2 =
+  let hndot : not (is_dot (decode (x ∷ xs))) ≡ true =
+    grind only (same-false-of-ne (decode (x ∷ xs)) (46 ∷ []) h1,
+                same-false-of-ne (decode (x ∷ xs)) (46 ∷ (46 ∷ [])) h2) in
+  grind only (henc, hndot)
+
+pub escapes_ok-append : (in_path : Bool) (xs ys : List ℕ)
+  → escapes_ok in_path xs ≡ true
+  → escapes_ok in_path (xs ++ ys) ≡ escapes_ok in_path ys
+escapes_ok-append in_path [] ys _ = refl
+escapes_ok-append in_path (c ∷ []) [] h = h
+escapes_ok-append in_path (c ∷ []) (h ∷ []) hc = grind only hc
+escapes_ok-append in_path (c ∷ []) (h ∷ (l ∷ r)) hc =
+  let hne : eqb c 37 ≡ false = grind only hc in
+  grind only hne
+escapes_ok-append in_path (c ∷ (h ∷ [])) [] hch = hch
+escapes_ok-append in_path (c ∷ (h ∷ [])) (l ∷ r) hch =
+  let hnc : eqb c 37 ≡ false = grind only hch in
+  let hnh : escapes_ok in_path (h ∷ []) ≡ true = grind only hch in
+  grind only (hnc, escapes_ok-append in_path (h ∷ []) (l ∷ r) hnh)
+escapes_ok-append in_path (c ∷ (h ∷ (l ∷ r))) ys hok =
+  elim (eqb c 37) as (λ b. eqb c 37 ≡ b → escapes_ok in_path ((c ∷ (h ∷ (l ∷ r))) ++ ys) ≡ escapes_ok in_path ys) [
+    true ↦ λ heq.
+      let h1 : is_hexdig h ≡ true = grind only (heq, hok) in
+      let h2 : is_hexdig l ≡ true = grind only (heq, hok) in
+      let h3 : escape_allowed in_path (escape_value h l) ≡ true = grind only (heq, hok) in
+      let hr : escapes_ok in_path r ≡ true = grind only (heq, hok) in
+      grind only (heq, h1, h2, h3, escapes_ok-append in_path r ys hr)
+  | false ↦ λ hne.
+      let hr : escapes_ok in_path (h ∷ (l ∷ r)) ≡ true = grind only (hne, hok) in
+      grind only (hne, escapes_ok-append in_path (h ∷ (l ∷ r)) ys hr)
+  ] refl
+
+pub decode-append : (in_path : Bool) (xs ys : List ℕ)
+  → escapes_ok in_path xs ≡ true
+  → decode (xs ++ ys) ≡ decode xs ++ decode ys
+decode-append in_path [] ys _ = refl
+decode-append in_path (c ∷ []) [] _ = refl
+decode-append in_path (c ∷ []) (h ∷ []) _ = refl
+decode-append in_path (c ∷ []) (h ∷ (l ∷ r)) hc =
+  let hne : eqb c 37 ≡ false = grind only hc in
+  grind only hne
+decode-append in_path (c ∷ (h ∷ [])) [] _ = refl
+decode-append in_path (c ∷ (h ∷ [])) (l ∷ r) hch =
+  let hnc : eqb c 37 ≡ false = grind only hch in
+  let hnh : escapes_ok in_path (h ∷ []) ≡ true = grind only hch in
+  grind only (hnc, decode-append in_path (h ∷ []) (l ∷ r) hnh)
+decode-append in_path (c ∷ (h ∷ (l ∷ r))) ys hok =
+  elim (eqb c 37) as (λ b. eqb c 37 ≡ b → decode ((c ∷ (h ∷ (l ∷ r))) ++ ys) ≡ decode (c ∷ (h ∷ (l ∷ r))) ++ decode ys) [
+    true ↦ λ heq.
+      let hr : escapes_ok in_path r ≡ true = grind only (heq, hok) in
+      grind only (heq, decode-append in_path r ys hr)
+  | false ↦ λ hne.
+      let hr : escapes_ok in_path (h ∷ (l ∷ r)) ≡ true = grind only (hne, hok) in
+      grind only (hne, decode-append in_path (h ∷ (l ∷ r)) ys hr)
+  ] refl
+
+pub normalize-append : (in_path : Bool) (xs ys : List ℕ)
+  → escapes_ok in_path xs ≡ true
+  → normalize (xs ++ ys) ≡ normalize xs ++ normalize ys
+normalize-append in_path [] ys _ = refl
+normalize-append in_path (c ∷ []) [] _ = refl
+normalize-append in_path (c ∷ []) (h ∷ []) _ = refl
+normalize-append in_path (c ∷ []) (h ∷ (l ∷ r)) hc =
+  let hne : eqb c 37 ≡ false = grind only hc in
+  grind only hne
+normalize-append in_path (c ∷ (h ∷ [])) [] _ = refl
+normalize-append in_path (c ∷ (h ∷ [])) (l ∷ r) hch =
+  let hnc : eqb c 37 ≡ false = grind only hch in
+  let hnh : escapes_ok in_path (h ∷ []) ≡ true = grind only hch in
+  grind only (hnc, normalize-append in_path (h ∷ []) (l ∷ r) hnh)
+normalize-append in_path (c ∷ (h ∷ (l ∷ r))) ys hok =
+  elim (eqb c 37) as (λ b. eqb c 37 ≡ b → normalize ((c ∷ (h ∷ (l ∷ r))) ++ ys) ≡ normalize (c ∷ (h ∷ (l ∷ r))) ++ normalize ys) [
+    true ↦ λ heq.
+      let hr : escapes_ok in_path r ≡ true = grind only (heq, hok) in
+      let ih = normalize-append in_path r ys hr in
+      let h_l : normalize ((c ∷ (h ∷ (l ∷ r))) ++ ys) ≡ norm_escape (escape_value h l) ++ normalize (r ++ ys) =
+        grind only heq in
+      let h_r : normalize (c ∷ (h ∷ (l ∷ r))) ≡ norm_escape (escape_value h l) ++ normalize r =
+        grind only heq in
+      h_l
+      ∙ ap (λ t. norm_escape (escape_value h l) ++ t) ih
+      ∙ sym (append_assoc (norm_escape (escape_value h l)) (normalize r) (normalize ys))
+      ∙ ap (λ t. t ++ normalize ys) (sym h_r)
+  | false ↦ λ hne.
+      let hr : escapes_ok in_path (h ∷ (l ∷ r)) ≡ true = grind only (hne, hok) in
+      grind only (hne, normalize-append in_path (h ∷ (l ∷ r)) ys hr)
+  ] refl
+
+-- Bridge lemmas from `Accepts` (`encoded_ok`, `path_ok`, `query_ok`, `normalize`) to `Target` (`CanonicalText`, `CanonicalPath`, `CanonicalQuery`).
+
+hex_digit-lt16 : (c : ℕ) → is_hexdig c ≡ true → hex_digit c < 16
+hex_digit-lt16 c h = grind only h
+
+pub bridge-items : (in_path : Bool) (plain_ok : ℕ → Bool) (xs : List ℕ)
+  → ((c : ℕ) → is_literal_normal c ≡ true → plain_ok c ≡ true)
+  → AllOf (λ c. eqb c 37 || plain_ok c) xs
+  → escapes_ok in_path xs ≡ true
+  → (its : List Item) × ItemsOk in_path plain_ok its × (normalize xs ≡ items_text its) × (decode xs ≡ items_value its)
+bridge-items in_path plain_ok [] _ _ _ = ([], tt, refl, refl)
+bridge-items in_path plain_ok (c ∷ []) _ hall hesc =
+  let hpc : plain_ok c ≡ true = grind only (hall.0, hesc) in
+  ([ plain c ], (hpc, tt), refl, refl)
+bridge-items in_path plain_ok (c ∷ (h ∷ [])) _ hall hesc =
+  let hpc : plain_ok c ≡ true = grind only (hall.0, hesc) in
+  let hph : plain_ok h ≡ true = grind only (hall.1.0, hesc) in
+  ([ plain c, plain h ], (hpc, (hph, tt)), refl, refl)
+bridge-items in_path plain_ok (c ∷ (h ∷ (l ∷ r))) hlit hall hesc =
+  let Goal : Type 0 = (its : List Item) × ItemsOk in_path plain_ok its
+                    × (normalize (c ∷ (h ∷ (l ∷ r))) ≡ items_text its)
+                    × (decode (c ∷ (h ∷ (l ∷ r))) ≡ items_value its) in
+  elim (eqb c 37) as (λ b. eqb c 37 ≡ b → Goal) [
+    true ↦ λ heq.
+      let hh : is_hexdig h ≡ true = grind only (heq, hesc) in
+      let hl : is_hexdig l ≡ true = grind only (heq, hesc) in
+      let hallow : escape_allowed in_path (escape_value h l) ≡ true = grind only (heq, hesc) in
+      let hr : escapes_ok in_path r ≡ true = grind only (heq, hesc) in
+      let (its_r, hok_r, hnorm_r, hdec_r) = bridge-items in_path plain_ok r hlit hall.1.1.1 hr in
+      let o = escape_value h l in
+      let ho_lt : o < 256 = omega (hex_digit-lt16 h hh, hex_digit-lt16 l hl) in
+      let hnorm_eq : normalize (c ∷ (h ∷ (l ∷ r))) ≡ norm_escape o ++ normalize r = grind only heq in
+      let hdec_eq : decode (c ∷ (h ∷ (l ∷ r))) ≡ o ∷ decode r = grind only heq in
+      elim (is_literal_normal o) as (λ lit. is_literal_normal o ≡ lit → Goal) [
+        true ↦ λ hlt.
+          let hpo : plain_ok o ≡ true = hlit o hlt in
+          let hne : norm_escape o ≡ [ o ] = grind only hlt in
+          (plain o ∷ its_r,
+           (hpo, hok_r),
+           hnorm_eq ∙ ap (λ a. a ++ normalize r) hne ∙ ap (λ t. o ∷ t) hnorm_r,
+           hdec_eq ∙ ap (λ t. o ∷ t) hdec_r)
+      | false ↦ λ hlf.
+          let heok : escape_ok in_path o ≡ true = grind only (hallow, hlf) in
+          let hne : norm_escape o ≡ item_text (escaped o) = grind only hlf in
+          (escaped o ∷ its_r,
+           ((ho_lt, heok), hok_r),
+           hnorm_eq ∙ ap (λ a. a ++ normalize r) hne ∙ ap (λ t. item_text (escaped o) ++ t) hnorm_r,
+           hdec_eq ∙ ap (λ t. o ∷ t) hdec_r)
+      ] refl
+  | false ↦ λ hne.
+      let hpc : plain_ok c ≡ true = grind only (hall.0, hne) in
+      let hr : escapes_ok in_path (h ∷ (l ∷ r)) ≡ true = grind only (hne, hesc) in
+      let (its_r, hok_r, hnorm_r, hdec_r) = bridge-items in_path plain_ok (h ∷ (l ∷ r)) hlit hall.1 hr in
+      (plain c ∷ its_r,
+       (hpc, hok_r),
+       grind only hne ∙ ap (λ t. c ∷ t) hnorm_r,
+       grind only hne ∙ ap (λ t. c ∷ t) hdec_r)
+  ] refl
+
+pub bridge-CanonicalText : (compat in_path : Bool) (plain_ok : ℕ → Bool) (xs : List ℕ)
+  → ((c : ℕ) → is_literal_normal c ≡ true → plain_ok c ≡ true)
+  → AllOf (λ c. eqb c 37 || plain_ok c) xs
+  → encoded_ok compat in_path xs ≡ true
+  → (its : List Item) × ItemsCanonical compat in_path plain_ok its
+    × (normalize xs ≡ items_text its) × (decode xs ≡ items_value its)
+bridge-CanonicalText compat in_path plain_ok xs hlit hall henc =
+  let hesc : escapes_ok in_path xs ≡ true = grind only henc in
+  let hutf : utf8_ok (decode xs) ≡ true = grind only henc in
+  let hnd : (compat ≡ true) ⊎ (no_double (decode xs) ≡ true) = grind only henc in
+  let (its, hok, hnorm, hdec) = bridge-items in_path plain_ok xs hlit hall hesc in
+  let hutf' : utf8_ok (items_value its) ≡ true = ap utf8_ok (sym hdec) ∙ hutf in
+  let hnd' : (compat ≡ true) ⊎ (no_double (items_value its) ≡ true) =
+    elim hnd [
+      inl hc ↦ inl hc
+    | inr hd ↦ inr (ap no_double (sym hdec) ∙ hd)
+    ] in
+  (its, (hok, hutf', hnd'), hnorm, hdec)
+
+pub Filled-normalize : (in_path : Bool) (xs : List ℕ)
+  → Filled xs → escapes_ok in_path xs ≡ true → Filled (normalize xs)
+Filled-normalize _ [] hf _ = hf
+Filled-normalize _ (_ ∷ []) _ _ = tt
+Filled-normalize _ (_ ∷ (_ ∷ [])) _ _ = tt
+Filled-normalize _ (c ∷ (h ∷ (l ∷ r))) _ _ =
+  elim (eqb c 37) as (λ b. eqb c 37 ≡ b → Filled (normalize (c ∷ (h ∷ (l ∷ r))))) [
+    true ↦ λ heq.
+      let o = escape_value h l in
+      let hnorm : normalize (c ∷ (h ∷ (l ∷ r))) ≡ norm_escape o ++ normalize r = grind only heq in
+      let hf_ne : Filled (norm_escape o) =
+        elim (is_literal_normal o) as (λ lit. is_literal_normal o ≡ lit → Filled (norm_escape o)) [
+          true ↦ λ hlt.
+            let he : norm_escape o ≡ [ o ] = grind only hlt in
+            subst Filled (sym he) tt
+        | false ↦ λ hlf.
+            let he : norm_escape o ≡ item_text (escaped o) = grind only hlf in
+            subst Filled (sym he) tt
+        ] refl in
+      subst Filled (sym hnorm) (filled-append-left (norm_escape o) (normalize r) hf_ne)
+  | false ↦ λ hne.
+      let hnorm : normalize (c ∷ (h ∷ (l ∷ r))) ≡ c ∷ normalize (h ∷ (l ∷ r)) = grind only hne in
+      subst Filled (sym hnorm) tt
+  ] refl
+  where
+    filled-append-left : (a b : List ℕ) → Filled a → Filled (a ++ b)
+    filled-append-left [] _ hf = absurd hf
+    filled-append-left (_ ∷ _) _ _ = tt
+
+pub NotDot-of-not-is_dot : (v : List ℕ) → not (is_dot v) ≡ true → NotDot v
+NotDot-of-not-is_dot v h =
+  (λ h1. absurd (grind only (h, same-of-eq v (46 ∷ []) h1)),
+   λ h2. absurd (grind only (h, same-of-eq v (46 ∷ (46 ∷ [])) h2)))
+
+pub bridge-Segment : (compat : Bool) (s : List ℕ)
+  → Filled s
+  → AllOf (λ c. eqb c 37 || segment_plain c) s
+  → segment_ok compat s ≡ true
+  → Segment compat (normalize s)
+bridge-Segment compat [] hf _ _ = absurd hf
+bridge-Segment compat (x ∷ xs) _ hall hseg =
+  let henc : encoded_ok compat true (x ∷ xs) ≡ true = grind only hseg in
+  let hndot : not (is_dot (decode (x ∷ xs))) ≡ true = grind only hseg in
+  let hesc : escapes_ok true (x ∷ xs) ≡ true = grind only henc in
+  let (its, hcan, hnorm, hdec) =
+    bridge-CanonicalText compat true segment_plain (x ∷ xs) (λ c h. grind only h) hall henc in
+  let hnotdot : NotDot (items_value its) =
+    subst NotDot hdec (NotDot-of-not-is_dot (decode (x ∷ xs)) hndot) in
+  (Filled-normalize true (x ∷ xs) tt hesc, (its, hcan, hnorm, hnotdot))
+
+-- `path_ok`, `path_view`, `map_list`, `all_segments_ok` (for `target::parse_path`).
+
+pub map_list-snoc : (f : List ℕ → List ℕ) (xs : List (List ℕ)) (x : List ℕ)
+  → map_list f (xs ++ [ x ]) ≡ map_list f xs ++ [ f x ]
+map_list-snoc f [] x = refl
+map_list-snoc f (y ∷ ys) x = ap (λ r. f y ∷ r) (map_list-snoc f ys x)
+
+pub length-map_list : (f : List ℕ → List ℕ) (xs : List (List ℕ))
+  → length (map_list f xs) ≡ length xs
+length-map_list f [] = refl
+length-map_list f (_ ∷ ys) = ap suc (length-map_list f ys)
+
+pub all_segments_ok-snoc : (compat : Bool) (ss : List (List ℕ)) (s : List ℕ)
+  → all_segments_ok compat ss ≡ true → segment_ok compat s ≡ true
+  → all_segments_ok compat (ss ++ [ s ]) ≡ true
+all_segments_ok-snoc compat [] s _ hs = grind only hs
+all_segments_ok-snoc compat (x ∷ xs) s hss hs =
+  grind only (hss, all_segments_ok-snoc compat xs s (grind only hss) hs)
+
+pub path_ok-of-all_segments_ok : (compat : Bool) (ss : List (List ℕ))
+  → 1 ≤ length ss → all_segments_ok compat ss ≡ true → path_ok compat ss ≡ true
+path_ok-of-all_segments_ok _ [] hlen _ = absurd (omega only hlen)
+path_ok-of-all_segments_ok compat (s ∷ []) _ hall = grind only hall
+path_ok-of-all_segments_ok compat (s ∷ (t ∷ r)) _ hall =
+  let hs : segment_ok compat s ≡ true = grind only hall in
+  let hrest : all_segments_ok compat (t ∷ r) ≡ true = grind only hall in
+  let hgo : rest_ok (t ∷ r) ≡ true = aux (t ∷ r) hrest in
+  grind only (hs, hgo)
+  where
+    rest_ok : List (List ℕ) → Bool
+    rest_ok [] = true
+    rest_ok (u ∷ []) = (same u [] && compat) || segment_ok compat u
+    rest_ok (u ∷ (v ∷ w)) = segment_ok compat u && rest_ok (v ∷ w)
+    aux : (xs : List (List ℕ)) → all_segments_ok compat xs ≡ true → rest_ok xs ≡ true
+    aux [] _ = refl
+    aux (u ∷ []) hu = grind only hu
+    aux (u ∷ (v ∷ w)) hu = grind only (hu, aux (v ∷ w) (grind only hu))
+
+pub path_ok-trailing-of-all_segments_ok : (compat : Bool) (ss : List (List ℕ))
+  → 1 ≤ length ss → compat ≡ true → all_segments_ok compat ss ≡ true
+  → path_ok compat (ss ++ [ [] ]) ≡ true
+path_ok-trailing-of-all_segments_ok _ [] hlen _ _ = absurd (omega only hlen)
+path_ok-trailing-of-all_segments_ok compat (s ∷ r) _ hcomp hall =
+  let hs : segment_ok compat s ≡ true = grind only hall in
+  let hr : all_segments_ok compat r ≡ true = grind only hall in
+  let hgo : rest_ok (r ++ [ [] ]) ≡ true = aux r hr in
+  aux2 r hs hgo
+  where
+    rest_ok : List (List ℕ) → Bool
+    rest_ok [] = true
+    rest_ok (u ∷ []) = (same u [] && compat) || segment_ok compat u
+    rest_ok (u ∷ (v ∷ w)) = segment_ok compat u && rest_ok (v ∷ w)
+    aux : (xs : List (List ℕ)) → all_segments_ok compat xs ≡ true → rest_ok (xs ++ [ [] ]) ≡ true
+    aux [] _ = grind only hcomp
+    aux (u ∷ []) hu = grind only (hu, hcomp)
+    aux (u ∷ (v ∷ w)) hu = grind only (hu, aux (v ∷ w) (grind only hu))
+    aux2 : (xs : List (List ℕ)) → segment_ok compat s ≡ true → rest_ok (xs ++ [ [] ]) ≡ true
+      → path_ok compat (s ∷ (xs ++ [ [] ])) ≡ true
+    aux2 [] hs' hgo' = grind only (hs', hgo')
+    aux2 (_ ∷ _) hs' hgo' = grind only (hs', hgo')
+
+pub path_view-of-all_segments_ok : (compat : Bool) (ss : List (List ℕ))
+  → 1 ≤ length ss → all_segments_ok compat ss ≡ true → path_view ss ≡ map_list decode ss
+path_view-of-all_segments_ok _ [] hlen _ = absurd (omega only hlen)
+path_view-of-all_segments_ok compat ([] ∷ []) _ hall = absurd (grind only hall)
+path_view-of-all_segments_ok compat ((_ ∷ _) ∷ []) _ _ = refl
+path_view-of-all_segments_ok compat (_ ∷ (_ ∷ _)) _ _ = refl
+
+pub path_view-trailing : (ss : List (List ℕ))
+  → 1 ≤ length ss → path_view (ss ++ [ [] ]) ≡ map_list decode ss ++ [ [] ]
+path_view-trailing [] hlen = absurd (omega only hlen)
+path_view-trailing (s ∷ []) _ = refl
+path_view-trailing (s ∷ (t ∷ r)) _ =
+  ap (λ l. decode s ∷ (decode t ∷ l)) (map_list-snoc decode r [])
+
+-- `query_ok`, `params_ok`, `names_distinct`, `query_view`, `query_canonical` (for `target::parse_query`).
+
+pub all_of-of-AllOf : (p : ℕ → Bool) (xs : List ℕ) → AllOf p xs → all_of p xs ≡ true
+all_of-of-AllOf p [] _ = refl
+all_of-of-AllOf p (x ∷ xs) h = grind only (h.0, all_of-of-AllOf p xs h.1)
+
+pub params_ok-snoc : (compat : Bool) (ps : List Param) (p : Param)
+  → params_ok compat ps ≡ true → param_ok compat p ≡ true
+  → params_ok compat (ps ++ [ p ]) ≡ true
+params_ok-snoc compat [] p _ hp = grind only hp
+params_ok-snoc compat (q ∷ qs) p hps hp =
+  grind only (hps, params_ok-snoc compat qs p (grind only hps) hp)
+
+named_param : List ℕ → List Param → Bool
+named_param n [] = false
+named_param n ((m, _) ∷ rs) = same n m || named_param n rs
+
+named_param-snoc : (n : List ℕ) (ps : List Param) (p : Param)
+  → named_param n (ps ++ [ p ]) ≡ (named_param n ps || same n p.0)
+unfolding named_param
+named_param-snoc n [] p = grind
+named_param-snoc n ((m, _) ∷ rs) p =
+  ap (λ b. same n m || b) (named_param-snoc n rs p) ∙ grind
+
+named_param-false-of-forall : (n : List ℕ) (ps : List Param)
+  → ((i : ℕ) (q : Param) → get_elem? ps i ≡ some q → q.0 ≢ n)
+  → named_param n ps ≡ false
+unfolding named_param
+named_param-false-of-forall n [] _ = refl
+named_param-false-of-forall n ((m, w) ∷ rs) h =
+  let hne : n ≡ m → ⊥ = λ heq. h 0 (m, w) refl (sym heq) in
+  let ih = named_param-false-of-forall n rs (λ i q hq. h (suc i) q hq) in
+  grind only (same-false-of-ne n m hne, ih)
+
+names_distinct_aux : List Param → Bool
+names_distinct_aux [] = true
+names_distinct_aux ((n, _) ∷ qs) = not (named_param n qs) && names_distinct_aux qs
+
+names_distinct-eq : (ps : List Param) → names_distinct ps ≡ names_distinct_aux ps
+unfolding named_param names_distinct_aux
+names_distinct-eq [] = refl
+names_distinct-eq ((n, v) ∷ qs) =
+  let h : named_param n qs ≡ named_spec n qs = aux n qs in
+  grind only (h, names_distinct-eq qs)
+  where
+    named_spec : List ℕ → List Param → Bool
+    named_spec m [] = false
+    named_spec m ((k, _) ∷ rs) = same m k || named_spec m rs
+    aux : (m : List ℕ) (rs : List Param) → named_param m rs ≡ named_spec m rs
+    aux m [] = refl
+    aux m ((k, _) ∷ rs) = ap (λ b. same m k || b) (aux m rs)
+
+pub names_distinct-snoc : (ps : List Param) (p : Param)
+  → names_distinct ps ≡ true
+  → ((i : ℕ) (q : Param) → get_elem? ps i ≡ some q → q.0 ≢ p.0)
+  → names_distinct (ps ++ [ p ]) ≡ true
+unfolding names_distinct_aux
+names_distinct-snoc [] p _ _ = refl
+names_distinct-snoc ((n, v) ∷ qs) p hdist hnot =
+  let h0 : not (named_param n qs) ≡ true =
+    grind only (sym (names_distinct-eq ((n, v) ∷ qs)), hdist) in
+  let hrest : names_distinct qs ≡ true = grind only hdist in
+  let ih = names_distinct-snoc qs p hrest (λ i q hq. hnot (suc i) q hq) in
+  let hne : n ≡ p.0 → ⊥ = hnot 0 (n, v) refl in
+  let hsnoc = named_param-snoc n qs p in
+  let h0' : not (named_param n (qs ++ [ p ])) ≡ true =
+    grind only (h0, hsnoc, same-false-of-ne n p.0 hne) in
+  let hstep = names_distinct-eq ((n, v) ∷ (qs ++ [ p ])) in
+  let hrest_eq = names_distinct-eq (qs ++ [ p ]) in
+  grind only (hstep, hrest_eq, h0', ih)
+
+pub query_view-snoc : (ps : List Param) (p : Param)
+  → query_view (some (ps ++ [ p ])) ≡ query_view (some ps) ++ [ (p.0, map_value decode p.1) ]
+query_view-snoc [] p = refl
+query_view-snoc ((n, v) ∷ qs) p =
+  ap (λ r. (n, map_value decode v) ∷ r) (query_view-snoc qs p)
+
+pub length-query_view : (ps : List Param) → length (query_view (some ps)) ≡ length ps
+length-query_view [] = refl
+length-query_view ((_, _) ∷ qs) = ap suc (length-query_view qs)
+
+pub get_elem?-query_view : (ps : List Param) (i : ℕ) (p : Param)
+  → get_elem? ps i ≡ some p
+  → get_elem? (query_view (some ps)) i ≡ some (p.0, map_value decode p.1)
+get_elem?-query_view [] _ _ h = absurd (grind only h)
+get_elem?-query_view ((n, v) ∷ qs) zero p h = grind only h
+get_elem?-query_view ((n, v) ∷ qs) (suc j) p h = get_elem?-query_view qs j p h
+
+pub norm_params-snoc : (ps : List Param) (p : Param)
+  → norm_params (ps ++ [ p ]) ≡ norm_params ps ++ [ (p.0, map_value normalize p.1) ]
+norm_params-snoc [] _ = refl
+norm_params-snoc ((n, v) ∷ qs) p = ap (λ r. (n, map_value normalize v) ∷ r) (norm_params-snoc qs p)
+
+pub query_canonical-eq-joined : (ps : List Param)
+  → 1 ≤ length ps → query_canonical (some ps) ≡ some (joined_params (norm_params ps))
+query_canonical-eq-joined [] hlen = absurd (omega only hlen)
+query_canonical-eq-joined ((n, v) ∷ qs) _ =
+  ap (λ r. some (param_text (n, map_value normalize v) ++ more_params r)) (aux qs)
+  where
+    go : List Param → List Param
+    go [] = []
+    go ((m, w) ∷ rs) = (m, map_value normalize w) ∷ go rs
+    aux : (rs : List Param) → go rs ≡ norm_params rs
+    aux [] = refl
+    aux ((m, w) ∷ rs) = ap (λ r. (m, map_value normalize w) ∷ r) (aux rs)
+
+pub query_ok-mk : (compat : Bool) (max : ℕ) (ps : List Param)
+  → 1 ≤ length ps
+  → params_ok compat ps ≡ true
+  → length ps ≤ max
+  → ((compat ≡ true) ⊎ (names_distinct ps ≡ true))
+  → query_ok compat max (some ps) ≡ true
+query_ok-mk _ _ [] hlen _ _ _ = absurd (omega only hlen)
+query_ok-mk compat max (p ∷ qs) _ hpok hle hdist =
+  elim hdist [
+    inl hc ↦ grind only (hpok, hle, hc)
+  | inr hd ↦ grind only (hpok, hle, hd)
+  ]
+
+-- Canonical form limits (`CanonFits`, `field_line_text`, `kept-append`, `head_bytes`).
+
+pub stripped-host : member host_name stripped_names ≡ true
+stripped-host = refl
+
+pub stripped-cl : member content_length stripped_names ≡ true
+stripped-cl = refl
+
+pub stripped-te : member transfer_encoding stripped_names ≡ true
+stripped-te = refl
+
+pub stripped-connection : member connection_name stripped_names ≡ true
+stripped-connection = refl
+
+pub stripped-te_name : member te_name stripped_names ≡ true
+stripped-te_name = refl
+
+pub kept-append : (fwd : profile-ClientForwarding) (xs ys : List (List ℕ × List ℕ))
+  → kept fwd (xs ++ ys) ≡ kept fwd xs ++ kept fwd ys
+kept-append _ [] _ = refl
+kept-append fwd ((k, w) ∷ rs) ys =
+  let ih = kept-append fwd rs ys in
+  elim fwd [
+    profile-ClientForwarding.Strip ↦ grind only ih
+  | profile-ClientForwarding.Reject ↦ grind only ih
+  | profile-ClientForwarding.Preserve ↦ grind only ih
+  ]
+
+pub length-field_line_text : (n v : List ℕ) → length (field_line_text (n, v)) ≡ length n + 2 + length v
+length-field_line_text n v = omega (length-append n (58 ∷ (32 ∷ v)))
+
+pub length-host_line : (h : List ℕ) → length (field_line_text (host_name, h)) ≡ 6 + length h
+length-host_line h = omega
+
+pub length-cl_line : (n : ℕ) → length (content_length_prefix ++ decimal n) ≡ 16 + length (decimal n)
+length-cl_line n = omega
+
+pub map-field_line_text-append : (xs ys : List (List ℕ × List ℕ))
+  → map field_line_text (xs ++ ys) ≡ map field_line_text xs ++ map field_line_text ys
+map-field_line_text-append [] _ = refl
+map-field_line_text-append (x ∷ xs) ys = ap (λ r. field_line_text x ∷ r) (map-field_line_text-append xs ys)
+
+pub all-kept-snoc : (max : ℕ) (xs : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ)
+  → ((idx : ℕ) → elim (get_elem? xs idx) [ none ↦ Unit | some q ↦ length (field_line_text q) ≤ max ])
+  → length (field_line_text p) ≤ max
+  → (idx : ℕ) → elim (get_elem? (xs ++ [ p ]) idx) [ none ↦ Unit | some q ↦ length (field_line_text q) ≤ max ]
+all-kept-snoc _ [] _ _ hp zero = hp
+all-kept-snoc _ [] _ _ _ (suc _) = tt
+all-kept-snoc _ (_ ∷ _) _ hxs _ zero = hxs zero
+all-kept-snoc max (_ ∷ xs) p hxs hp (suc j) = all-kept-snoc max xs p (λ i. hxs (suc i)) hp j
+
+pub get_elem?-append-mid : {A : Type 0} (xs : List A) (x : A) (ys : List A)
+  → get_elem? (xs ++ (x ∷ ys)) (length xs) ≡ some x
+get_elem?-append-mid [] _ _ = refl
+get_elem?-append-mid (_ ∷ xs) x ys = get_elem?-append-mid xs x ys
+
+head_bytes-canonical_lines-aux : (v : View) (fs : List (List ℕ × List ℕ))
+  → head_bytes (canonical_lines (record v { fields = fs }))
+  ≡ head_bytes (field_line_text (host_name, v.host) ∷ map field_line_text fs)
+    + cond v.framed (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+head_bytes-canonical_lines-aux v [] =
+  elim v.framed as (λ b.
+    head_bytes (field_line_text (host_name, v.host) ∷ cond b [ content_length_prefix ++ decimal (length v.body) ] [])
+    ≡ length (field_line_text (host_name, v.host)) + 2 + 0
+      + cond b (length (content_length_prefix ++ decimal (length v.body)) + 2) 0) [
+    true ↦ omega
+  | false ↦ omega
+  ]
+head_bytes-canonical_lines-aux v (f ∷ fs) =
+  omega (head_bytes-canonical_lines-aux v fs)
+
+CanonFits-extract-aux : (lim : profile-Limits) (v : View) (fs : List (List ℕ × List ℕ))
+  → CanonFits lim (record v { fields = fs })
+  → (length (field_line_text (host_name, v.host)) ≤ lim.max_field_line)
+  × ((idx : ℕ) → elim (get_elem? fs idx) [ none ↦ Unit | some p ↦ length (field_line_text p) ≤ lim.max_field_line ])
+  × (v.framed ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line)
+  × (head_bytes (field_line_text (host_name, v.host) ∷ map field_line_text fs)
+     + cond v.framed (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+     ≤ lim.max_header_bytes)
+CanonFits-extract-aux lim v [] hcf =
+  let hcl : v.framed ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line =
+    elim v.framed as (λ b.
+      CanonFits lim (record v { fields = []; framed = b })
+      → b ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line) [
+      true ↦ λ h _. h.0.1.0
+    | false ↦ λ _ h. absurd (grind only h)
+    ] hcf in
+  (hcf.0.0, (λ idx. elim idx [ zero ↦ tt | suc _ ↦ tt ]), hcl,
+   omega (hcf.1, head_bytes-canonical_lines-aux v []))
+CanonFits-extract-aux lim v (f ∷ fs) hcf =
+  let ih = CanonFits-extract-aux lim v fs ((hcf.0.0, hcf.0.1.1), omega hcf.1) in
+  let hkept : (idx : ℕ) → elim (get_elem? (f ∷ fs) idx) [ none ↦ Unit | some p ↦ length (field_line_text p) ≤ lim.max_field_line ] =
+    elim [
+      zero ↦ hcf.0.1.0
+    | suc j ↦ ih.1 j
+    ] in
+  (hcf.0.0, hkept, ih.2, omega (hcf.1, head_bytes-canonical_lines-aux v (f ∷ fs)))
+
+pub CanonFits-extract : (lim : profile-Limits) (v : View) → CanonFits lim v
+  → (length (field_line_text (host_name, v.host)) ≤ lim.max_field_line)
+  × ((idx : ℕ) → elim (get_elem? v.fields idx) [ none ↦ Unit | some p ↦ length (field_line_text p) ≤ lim.max_field_line ])
+  × (v.framed ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line)
+  × (head_bytes (field_line_text (host_name, v.host) ∷ map field_line_text v.fields)
+     + cond v.framed (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+     ≤ lim.max_header_bytes)
+CanonFits-extract lim v hcf = CanonFits-extract-aux lim v v.fields hcf
+
+CanonFits-mk-aux : (lim : profile-Limits) (v : View) (fs : List (List ℕ × List ℕ))
+  → length (field_line_text (host_name, v.host)) ≤ lim.max_field_line
+  → ((idx : ℕ) → elim (get_elem? fs idx) [ none ↦ Unit | some p ↦ length (field_line_text p) ≤ lim.max_field_line ])
+  → (v.framed ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line)
+  → head_bytes (field_line_text (host_name, v.host) ∷ map field_line_text fs)
+    + cond v.framed (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+    ≤ lim.max_header_bytes
+  → CanonFits lim (record v { fields = fs })
+CanonFits-mk-aux lim v [] hhost _ hcl hhb =
+  elim v.framed as (λ b.
+    (b ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line)
+    → head_bytes (field_line_text (host_name, v.host) ∷ [])
+      + cond b (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+      ≤ lim.max_header_bytes
+    → CanonFits lim (record v { fields = []; framed = b })) [
+    true ↦ λ h hle. ((hhost, (h refl, tt)), omega hle)
+  | false ↦ λ _ hle. ((hhost, tt), omega hle)
+  ] hcl hhb
+CanonFits-mk-aux lim v (f ∷ fs) hhost hkept hcl hhb =
+  let ih = CanonFits-mk-aux lim v fs hhost (λ j. hkept (suc j)) hcl (omega hhb) in
+  ((hhost, (hkept zero, ih.0.1)), omega (hhb, head_bytes-canonical_lines-aux v (f ∷ fs)))
+
+pub CanonFits-mk : (lim : profile-Limits) (v : View)
+  → length (field_line_text (host_name, v.host)) ≤ lim.max_field_line
+  → ((idx : ℕ) → elim (get_elem? v.fields idx) [ none ↦ Unit | some p ↦ length (field_line_text p) ≤ lim.max_field_line ])
+  → (v.framed ≡ true → length (content_length_prefix ++ decimal (length v.body)) ≤ lim.max_field_line)
+  → head_bytes (field_line_text (host_name, v.host) ∷ map field_line_text v.fields)
+    + cond v.framed (length (content_length_prefix ++ decimal (length v.body)) + 2) 0
+    ≤ lim.max_header_bytes
+  → CanonFits lim v
+CanonFits-mk lim v hhost hkept hcl hhb = CanonFits-mk-aux lim v v.fields hhost hkept hcl hhb
+
+pub Body-of-BodyFits : (compat : Bool) (lim : profile-Limits) (fr : Framing) (rest body : List ℕ)
+  → BodyFits compat lim fr rest body → Body compat fr rest body
+Body-of-BodyFits _ _ no_body _ _ h = h
+Body-of-BodyFits _ _ (length_of _) _ _ h = (h.0, h.1)
+Body-of-BodyFits _ _ chunked _ _ h = (h.0, h.1, h.2, h.3, h.4, h.5)
+Body-of-BodyFits _ _ refused _ _ h = h

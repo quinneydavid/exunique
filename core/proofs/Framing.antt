@@ -1,0 +1,222 @@
+-- Lemmas for proving chars::eq_ignore_case, fields::content_length, and fields::check_fields.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.safereq_core.crate.proofs.Head use line_texts-snoc
+from Rattle.safereq_core.specs.Code use line_text, line_texts
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, FieldLine, FieldLines, chunked, chunked_word, cl_ok, content_length, dec_from, framing,
+  framing_of, is_digit, length_of, lower, lowered, no_body, refused, same, transfer_encoding, values_named
+from Rattle.safereq_core.specs.Helpers use FramingState
+from Rattle.safereq_core.types use head-Line
+from native.Bool use eqb, leb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, head-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- `same` reflects list equality on `List ℕ`.
+
+pub same-refl : (xs : List ℕ) → same xs xs ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind (same-refl xs)
+
+pub same-of-eq : (xs ys : List ℕ) → xs ≡ ys → same xs ys ≡ true
+same-of-eq xs ys h = ap (same xs) (sym h) ∙ same-refl xs
+
+pub same-eq : (xs ys : List ℕ) → same xs ys ≡ true → xs ≡ ys
+same-eq [] [] _ = refl
+same-eq [] (_ ∷ _) h = absurd (grind only h)
+same-eq (_ ∷ _) [] h = absurd (grind only h)
+same-eq (x ∷ xs) (y ∷ ys) h =
+  let hxy : x ≡ y = grind only h in
+  let hrest : same xs ys ≡ true = grind only h in
+  λ i. hxy i ∷ same-eq xs ys hrest i
+
+pub same-false-of-ne : (xs ys : List ℕ) → (xs ≡ ys → ⊥) → same xs ys ≡ false
+same-false-of-ne xs ys hne = go (same xs ys) refl
+  where
+    go : (b : Bool) → same xs ys ≡ b → same xs ys ≡ false
+    go true ht = absurd (hne (same-eq xs ys ht))
+    go false hf = hf
+
+-- Properties of `lowered`.
+
+pub length-lowered : (xs : List ℕ) → length (lowered xs) ≡ length xs
+length-lowered [] = refl
+length-lowered (x ∷ xs) = grind (length-lowered xs)
+
+pub lowered-append : (xs ys : List ℕ) → lowered (xs ++ ys) ≡ lowered xs ++ lowered ys
+lowered-append [] ys = refl
+lowered-append (x ∷ xs) ys = ap (λ r. lower x ∷ r) (lowered-append xs ys)
+
+pub get_elem?-lowered : (xs : List ℕ) (i x : ℕ)
+  → get_elem? xs i ≡ some x → get_elem? (lowered xs) i ≡ some (lower x)
+get_elem?-lowered [] i x h = absurd (grind only h)
+get_elem?-lowered (y ∷ ys) zero x h = grind only h
+get_elem?-lowered (y ∷ ys) (suc j) x h = get_elem?-lowered ys j x h
+
+-- Properties of `dec_from` and `cl_ok`.
+
+pub dec_from-append : (acc : ℕ) (xs ys : List ℕ)
+  → dec_from acc (xs ++ ys) ≡ dec_from (dec_from acc xs) ys
+dec_from-append acc [] ys = refl
+dec_from-append acc (x ∷ xs) ys = dec_from-append (acc * 10 + (x - 48)) xs ys
+
+cl_ok-49-true : (xs : List ℕ) → length xs ≤ 18 → AllOf is_digit xs → cl_ok (49 ∷ xs) ≡ true
+cl_ok-49-true [] _ _ = refl
+cl_ok-49-true (y ∷ ys) hlen hall =
+  let ih = cl_ok-49-true ys omega hall.1 in
+  grind (ih, hall.0, hlen)
+
+cl_ok-49-false : (xs : List ℕ) (i b : ℕ) → length xs ≤ 18
+  → get_elem? xs i ≡ some b → is_digit b ≡ false → cl_ok (49 ∷ xs) ≡ false
+cl_ok-49-false [] i b _ hget _ = absurd (grind only hget)
+cl_ok-49-false (y ∷ ys) zero b hlen hget hbad = grind (hget, hbad)
+cl_ok-49-false (y ∷ ys) (suc j) b hlen hget hbad =
+  let ih = cl_ok-49-false ys j b omega hget hbad in
+  grind (ih, hlen)
+
+pub cl_ok-false-of-bad-digit : (xs : List ℕ) (i b : ℕ)
+  → get_elem? xs i ≡ some b → is_digit b ≡ false → cl_ok xs ≡ false
+cl_ok-false-of-bad-digit [] i b hget _ = absurd (grind only hget)
+cl_ok-false-of-bad-digit (x ∷ xs) i b hget hbad =
+  let cases : (length (x ∷ xs) ≤ 19) ⊎ (19 < length (x ∷ xs)) = omega in
+  elim cases [
+    inl hle ↦ go x xs i b hle hget hbad
+  | inr hgt ↦ grind only hgt
+  ]
+  where
+    go : (x : ℕ) (xs : List ℕ) (i b : ℕ) → length (x ∷ xs) ≤ 19
+      → get_elem? (x ∷ xs) i ≡ some b → is_digit b ≡ false → cl_ok (x ∷ xs) ≡ false
+    go x xs zero b hle hget hbad = grind (hget, hbad)
+    go x xs (suc j) b hle hget hbad =
+      let h49 = cl_ok-49-false xs j b omega hget hbad in
+      grind (h49, hle)
+
+pub cl_ok-true : (xs : List ℕ) → 0 < length xs → length xs ≤ 19
+  → (1 < length xs → (x : ℕ) → get_elem? xs 0 ≡ some x → (x ≡ 48 → ⊥))
+  → AllOf is_digit xs → cl_ok xs ≡ true
+cl_ok-true [] hpos _ _ _ = absurd (omega only hpos)
+cl_ok-true (x ∷ []) _ _ _ hall = grind (hall.0)
+cl_ok-true (x ∷ y ∷ ys) _ hle hlead hall =
+  let h49 = cl_ok-49-true (y ∷ ys) omega hall.1 in
+  let hne : x ≡ 48 → ⊥ = hlead omega x refl in
+  grind (h49, hall.0, hle, hne)
+
+-- Properties of `FieldLines`, `line_texts`, `values_named`, `FramingState`, and `framing`.
+
+pub FieldLines-snoc : (compat : Bool) (ls : List (List ℕ)) (l : List ℕ)
+  (fs : List (List ℕ × List ℕ)) (f : List ℕ × List ℕ)
+  → FieldLines compat ls fs → FieldLine compat l f → FieldLines compat (ls ++ [ l ]) (fs ++ [ f ])
+FieldLines-snoc compat [] l [] f _ hf = (hf, tt)
+FieldLines-snoc compat [] l (_ ∷ _) f h _ = absurd h
+FieldLines-snoc compat (_ ∷ _) l [] f h _ = absurd h
+FieldLines-snoc compat (x ∷ xs) l (y ∷ ys) f h hf = (h.0, FieldLines-snoc compat xs l ys f h.1 hf)
+
+pub line_texts-take-next : (inp : List ℕ) (ls : List head-Line) (i : ℕ) (l : head-Line)
+  → get_elem? ls i ≡ some l
+  → line_texts inp (take (i + 1) ls) ≡ line_texts inp (take i ls) ++ [ line_text inp l ]
+line_texts-take-next inp ls i l hl =
+  ap (line_texts inp) (take_next ls i hl) ∙ line_texts-snoc inp (take i ls) l
+
+pub values_named-append : (n : List ℕ) (xs ys : List (List ℕ × List ℕ))
+  → values_named n (xs ++ ys) ≡ values_named n xs ++ values_named n ys
+values_named-append n [] ys = refl
+values_named-append n ((name, val) ∷ xs) ys = go (same (lowered name) n) (values_named-append n xs ys)
+  where
+    go : (b : Bool)
+      → values_named n (xs ++ ys) ≡ values_named n xs ++ values_named n ys
+      → elim b [ true ↦ val ∷ values_named n (xs ++ ys) | false ↦ values_named n (xs ++ ys) ]
+      ≡ elim b [ true ↦ val ∷ values_named n xs | false ↦ values_named n xs ] ++ values_named n ys
+    go true ih = ap (λ r. val ∷ r) ih
+    go false ih = ih
+
+pub values_named-snoc-hit : (n : List ℕ) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → lowered raw ≡ n → values_named n (fs ++ [ (raw, val) ]) ≡ values_named n fs ++ [ val ]
+values_named-snoc-hit n fs raw val h =
+  values_named-append n fs [ (raw, val) ]
+  ∙ ap (λ b. values_named n fs ++ elim b [ true ↦ [ val ] | false ↦ [] ]) (same-of-eq (lowered raw) n h)
+
+pub values_named-snoc-miss : (n : List ℕ) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → (lowered raw ≡ n → ⊥) → values_named n (fs ++ [ (raw, val) ]) ≡ values_named n fs
+values_named-snoc-miss n fs raw val hne =
+  values_named-append n fs [ (raw, val) ]
+  ∙ ap (λ b. values_named n fs ++ elim b [ true ↦ [ val ] | false ↦ [] ]) (same-false-of-ne (lowered raw) n hne)
+  ∙ append-nil (values_named n fs)
+
+pub cl-ne-te : content_length ≡ transfer_encoding → ⊥
+cl-ne-te h = absurd (omega only (head-eq_of_cons-eq h))
+
+pub host-ne-cl : (104 ∷ 111 ∷ 115 ∷ 116 ∷ []) ≡ content_length → ⊥
+host-ne-cl h = absurd (omega only (head-eq_of_cons-eq h))
+
+pub host-ne-te : (104 ∷ 111 ∷ 115 ∷ 116 ∷ []) ≡ transfer_encoding → ⊥
+host-ne-te h = absurd (omega only (head-eq_of_cons-eq h))
+
+pub FramingState-other : (len : Option ℕ) (ch : Bool) (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → (lowered raw ≡ content_length → ⊥) → (lowered raw ≡ transfer_encoding → ⊥)
+  → FramingState len ch fs → FramingState len ch (fs ++ [ (raw, val) ])
+FramingState-other none false fs raw val hcl hte h =
+  (values_named-snoc-miss content_length fs raw val hcl ∙ h.0,
+   values_named-snoc-miss transfer_encoding fs raw val hte ∙ h.1)
+FramingState-other none true fs raw val hcl hte h =
+  (values_named-snoc-miss content_length fs raw val hcl ∙ h.0,
+   (h.1.0, values_named-snoc-miss transfer_encoding fs raw val hte ∙ h.1.1, h.1.2))
+FramingState-other (some n) ch fs raw val hcl hte h =
+  (h.0,
+   (h.1.0, values_named-snoc-miss content_length fs raw val hcl ∙ h.1.1, h.1.2, h.1.3),
+   values_named-snoc-miss transfer_encoding fs raw val hte ∙ h.2)
+
+pub FramingState-cl : (fs : List (List ℕ × List ℕ)) (raw val : List ℕ) (n : ℕ)
+  → lowered raw ≡ content_length → cl_ok val ≡ true → n ≡ dec_from 0 val
+  → FramingState none false fs → FramingState (some n) false (fs ++ [ (raw, val) ])
+FramingState-cl fs raw val n hcl hok hdec h =
+  let hne : lowered raw ≡ transfer_encoding → ⊥ = λ hte. cl-ne-te (sym hcl ∙ hte) in
+  let hcls : values_named content_length (fs ++ [ (raw, val) ]) ≡ [ val ] =
+    values_named-snoc-hit content_length fs raw val hcl ∙ ap (λ l. l ++ [ val ]) h.0 in
+  let htes : values_named transfer_encoding (fs ++ [ (raw, val) ]) ≡ [] =
+    values_named-snoc-miss transfer_encoding fs raw val hne ∙ h.1 in
+  (refl, (val, hcls, hok, hdec), htes)
+
+pub FramingState-te : (fs : List (List ℕ × List ℕ)) (raw val : List ℕ)
+  → lowered raw ≡ transfer_encoding → same (lowered val) chunked_word ≡ true
+  → FramingState none false fs → FramingState none true (fs ++ [ (raw, val) ])
+FramingState-te fs raw val hte hch h =
+  let hne : lowered raw ≡ content_length → ⊥ = λ hcl. cl-ne-te (sym hcl ∙ hte) in
+  let hcls : values_named content_length (fs ++ [ (raw, val) ]) ≡ [] =
+    values_named-snoc-miss content_length fs raw val hne ∙ h.0 in
+  let htes : values_named transfer_encoding (fs ++ [ (raw, val) ]) ≡ [ val ] =
+    values_named-snoc-hit transfer_encoding fs raw val hte ∙ ap (λ l. l ++ [ val ]) h.1 in
+  (hcls, (val, htes, hch))
+
+pub FramingState-framing-none : (fs : List (List ℕ × List ℕ))
+  → FramingState none false fs → framing fs ≡ no_body
+FramingState-framing-none fs h =
+  ap (λ c. framing_of c (values_named transfer_encoding fs)) h.0
+  ∙ ap (framing_of []) h.1
+
+pub FramingState-framing-length : (n : ℕ) (ch : Bool) (fs : List (List ℕ × List ℕ))
+  → FramingState (some n) ch fs → framing fs ≡ length_of n
+FramingState-framing-length n ch fs h =
+  ap (λ c. framing_of c (values_named transfer_encoding fs)) h.1.1
+  ∙ ap (framing_of [ h.1.0 ]) h.2
+  ∙ go h.1.0 (cl_ok h.1.0) h.1.2 h.1.3
+  where
+    go : (v : List ℕ) (b : Bool) → b ≡ true → n ≡ dec_from 0 v
+      → elim b [ true ↦ length_of (dec_from 0 v) | false ↦ refused ] ≡ length_of n
+    go v true _ hdec = ap length_of (sym hdec)
+    go v false hf _ = absurd (grind only hf)
+
+pub FramingState-framing-chunked : (fs : List (List ℕ × List ℕ))
+  → FramingState none true fs → framing fs ≡ chunked
+FramingState-framing-chunked fs h =
+  ap (λ c. framing_of c (values_named transfer_encoding fs)) h.0
+  ∙ ap (framing_of []) h.1.1
+  ∙ go (same (lowered h.1.0) chunked_word) h.1.2
+  where
+    go : (b : Bool) → b ≡ true
+      → elim b [ true ↦ chunked | false ↦ refused ] ≡ chunked
+    go true _ = refl
+    go false hf = absurd (grind only hf)

@@ -1,0 +1,8 @@
+id     = "SMG-003"
+title  = "Comma-separated Content-Length list"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_content_length"
+refs   = ["CWE-444", "RFC 9112 §6.3"]
+tags   = ["smuggling", "framing"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5, 5\r\n\r\nhello'

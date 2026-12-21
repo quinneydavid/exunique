@@ -1,0 +1,8 @@
+id     = "QRY-002"
+title  = "Duplicate query parameter name rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "duplicate_param"
+refs   = ["CWE-235", "SPEC §A4.5", "SPEC §A8"]
+tags   = ["query", "hpp"]
+source = 'GET /?role=user&role=admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

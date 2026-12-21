@@ -1,0 +1,8 @@
+id     = "SMG-002"
+title  = "Duplicate Content-Length header"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "duplicate_field"
+refs   = ["CWE-444", "RFC 9112 §6.3"]
+tags   = ["smuggling", "framing", "singleton"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello'

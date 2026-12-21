@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The verified core: check(), no I/O. specs/ and proofs/ (AnTT) are picked up by the rule.
+rattle_library(
+    name = "safereq_core",
+    deps = ["@rattle//library/std"],
+)
+
+# Runs core's #[test] functions (src/tests.rs).
+rattle_test(
+    name = "safereq_core_test",
+    size = "small",
+    crate = ":safereq_core",
+)

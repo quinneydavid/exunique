@@ -1,0 +1,8 @@
+id     = "SMG-013"
+title  = "Trailer field after last chunk"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "trailers"
+refs   = ["CWE-444", "RFC 9112 §7.1.2"]
+tags   = ["smuggling", "framing", "chunked"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nX-Trailer: 1\r\n\r\n'

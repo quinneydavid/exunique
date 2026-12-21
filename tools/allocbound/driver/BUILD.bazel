@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# allocbound's measurements, in the Rust dialect (proved safe only); the counting allocator is the binary's.
+rattle_library(
+    name = "allocbound_driver",
+    deps = [
+        "//core:safereq_core",
+        "@rattle//library/std",
+    ],
+)

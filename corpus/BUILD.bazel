@@ -1,0 +1,6 @@
+# The Part D corpus as data, for the corpus test below.
+filegroup(
+    name = "corpus",
+    srcs = glob(["**/*.bin", "**/case.toml"]),
+    visibility = ["//visibility:public"],
+)

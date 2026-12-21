@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "safereq_harness",
+    deps = [
+        "//core:safereq_core",
+        "//harness/driver/lib:driver",
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+)

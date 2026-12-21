@@ -1,0 +1,203 @@
+//! Octet classes used by the grammar (RFC 5234 core rules, RFC 9110 tchar, SPEC.md §A4.2).
+//! Plain Rattle: every function is proved total (T1). (A heap abort on OOM is outside T1; see T7.)
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Target use Utf8, is_literal_normal, upper_hex, utf8_ok };
+ghost { from Rattle.safereq_core.specs.Grammar use lowered, lower as lower_spec, is_alpha as is_alpha_spec, is_digit as is_digit_spec, is_tchar as is_tchar_spec, is_hexdig as is_hexdig_spec, is_target_char as is_target_char_spec, is_unreserved as is_unreserved_spec, is_sub_delim as is_sub_delim_spec, hex_digit, same };
+
+pub const SP: u8 = b' ';
+pub const HTAB: u8 = b'\t';
+pub const CR: u8 = b'\r';
+pub const LF: u8 = b'\n';
+
+#[total]
+pub fn is_alpha(b: u8) -> bool
+    ensures { result ≡ is_alpha_spec b }
+{
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
+}
+
+#[total]
+pub fn is_digit(b: u8) -> bool
+    ensures { result ≡ true → (48 ≤ b) × (b ≤ 57) }
+    ensures { result ≡ is_digit_spec b }
+{
+    b >= b'0' && b <= b'9'
+}
+
+#[total]
+pub fn is_hexdig(b: u8) -> bool
+    ensures { result ≡ is_hexdig_spec b }
+{
+    is_digit(b) || (b >= b'A' && b <= b'F') || (b >= b'a' && b <= b'f')
+}
+
+/// The value of a HEXDIG; 0 for anything else (callers check `is_hexdig` first).
+#[total]
+pub fn hex_value(b: u8) -> u8
+    ensures { result < 16 }
+    ensures { is_hexdig_spec b ≡ true → result ≡ hex_digit b }
+{
+    if b >= b'0' && b <= b'9' {
+        b - b'0'
+    } else if b >= b'A' && b <= b'F' {
+        b - b'A' + 10
+    } else if b >= b'a' && b <= b'f' {
+        b - b'a' + 10
+    } else {
+        0
+    }
+}
+
+/// Uppercase hex digit for a nibble (0–15).
+#[total]
+pub fn hex_upper(n: u8) -> u8
+    ensures { result ≡ upper_hex (n % 16) }
+{
+    let n = n & 0x0F;
+    if n < 10 { b'0' + n } else { b'A' + (n - 10) }
+}
+
+/// RFC 9110 §5.6.2.
+#[total]
+pub fn is_tchar(b: u8) -> bool
+    ensures { result ≡ is_tchar_spec b }
+{
+    is_alpha(b)
+        || is_digit(b)
+        || matches!(
+            b,
+            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+        )
+}
+
+/// RFC 3986 unreserved.
+#[total]
+pub fn is_unreserved(b: u8) -> bool
+    ensures { result ≡ is_unreserved_spec b }
+{
+    is_alpha(b) || is_digit(b) || matches!(b, b'-' | b'.' | b'_' | b'~')
+}
+
+/// Decoded octets that are written back literally (§A4.3): unreserved without `.`.
+#[total]
+pub fn is_normalized_literal(b: u8) -> bool
+    ensures { result ≡ is_literal_normal b }
+{
+    is_alpha(b) || is_digit(b) || matches!(b, b'-' | b'_' | b'~')
+}
+
+/// SPEC.md sub-delims: RFC 3986's without `;`.
+#[total]
+pub fn is_sub_delim(b: u8) -> bool
+    ensures { result ≡ is_sub_delim_spec b }
+{
+    matches!(b, b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b'=')
+}
+
+/// §A4.2: every octet of the raw target.
+#[total]
+pub fn is_target_char(b: u8) -> bool
+    ensures { result ≡ is_target_char_spec b }
+{
+    is_unreserved(b) || is_sub_delim(b) || matches!(b, b':' | b'@' | b'/' | b'?' | b'%')
+}
+
+/// Whitespace other than SP that a lenient parser might take as a separator in the request line.
+#[total]
+pub fn is_other_whitespace(b: u8) -> bool
+    ensures { result ≡ (eqb b 9 || eqb b 11 || eqb b 12) }
+{
+    matches!(b, HTAB | 0x0B | 0x0C)
+}
+
+#[total]
+pub fn lower(b: u8) -> u8
+    ensures { result ≡ lower_spec b }
+{
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+}
+
+#[total]
+pub fn lowercase(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ lowered bytes.now }
+{
+    let mut out = Vec::with_capacity(bytes.len());
+    for &b in bytes {
+        out.push(lower(b));
+    }
+    out
+}
+
+#[total]
+pub fn eq_ignore_case(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ same (lowered a.now) (lowered b.now) }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if lower(a[i]) != lower(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// RFC 3629 validity: no overlong forms, no surrogates, nothing above U+10FFFF.
+/// Gives the index of the first octet of the first bad sequence.
+#[total]
+pub fn utf8_error(bytes: &[u8]) -> Option<usize>
+    ensures {
+        elim result [
+            None ↦ Utf8 bytes.now
+          | Some idx ↦ (idx < length bytes.now) × (utf8_ok bytes.now ≡ false)
+        ]
+    }
+{
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        if b0 < 0x80 {
+            i += 1;
+            continue;
+        }
+        let (len, lo, hi) = if b0 >= 0xC2 && b0 <= 0xDF {
+            (2, 0x80, 0xBF)
+        } else if b0 == 0xE0 {
+            (3, 0xA0, 0xBF)
+        } else if (b0 >= 0xE1 && b0 <= 0xEC) || b0 == 0xEE || b0 == 0xEF {
+            (3, 0x80, 0xBF)
+        } else if b0 == 0xED {
+            (3, 0x80, 0x9F)
+        } else if b0 == 0xF0 {
+            (4, 0x90, 0xBF)
+        } else if b0 >= 0xF1 && b0 <= 0xF3 {
+            (4, 0x80, 0xBF)
+        } else if b0 == 0xF4 {
+            (4, 0x80, 0x8F)
+        } else {
+            return Some(i);
+        };
+        if i + len > bytes.len() {
+            return Some(i);
+        }
+        let b1 = bytes[i + 1];
+        if b1 < lo || b1 > hi {
+            return Some(i);
+        }
+        let mut k = 2;
+        while k < len {
+            let b = bytes[i + k];
+            if b < 0x80 || b > 0xBF {
+                return Some(i);
+            }
+            k += 1;
+        }
+        i += len;
+    }
+    None
+}

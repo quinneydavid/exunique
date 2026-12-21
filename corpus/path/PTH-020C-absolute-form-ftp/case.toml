@@ -1,0 +1,8 @@
+id     = "PTH-020C"
+title  = "Absolute-form with a scheme other than http/https rejected in compat mode"
+mode   = ["compat"]
+expect = "reject"
+reason = "absolute_form"
+refs   = ["SPEC §A4.1"]
+tags   = ["path", "absolute-form", "compat"]
+source = 'GET ftp://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n'

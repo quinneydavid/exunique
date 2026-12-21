@@ -1,0 +1,8 @@
+id     = "SMG-001"
+title  = "Content-Length and Transfer-Encoding both present"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "cl_and_te"
+refs   = ["CWE-444", "RFC 9112 §6.3"]
+tags   = ["smuggling", "framing"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n'

@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# T7 as a test: check()'s allocations stay within K * min(|input|, limits_total) + C (README.md, Proof status).
+rattle_binary(
+    name = "allocbound",
+    const_eval = True,
+    deps = [
+        "//tools/allocbound/driver:allocbound_driver",
+        "@rattle//library/access",
+        "@rattle//library/bump",
+        "@rattle//library/std",
+    ],
+)
+
+sh_test(
+    name = "allocbound_test",
+    size = "small",
+    srcs = ["allocbound_test.sh"],
+    args = ["$(rootpath :allocbound)"],
+    data = [":allocbound"],
+)

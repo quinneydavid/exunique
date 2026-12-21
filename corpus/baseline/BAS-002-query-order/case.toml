@@ -1,0 +1,9 @@
+id               = "BAS-002"
+title            = "GET with path and query preserving parameter order"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 3986 §3.3", "RFC 3986 §3.4", "SPEC §A4.5"]
+tags             = ["baseline", "query"]
+source           = 'GET /api/v1/users?id=7&sort=asc HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /api/v1/users?id=7&sort=asc HTTP/1.1\r\nhost: example.com\r\n\r\n'
+view_query       = ['id=7', 'sort=asc']

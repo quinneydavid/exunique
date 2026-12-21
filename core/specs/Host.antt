@@ -1,0 +1,115 @@
+-- Canonical host values (SPEC.md §A5.3), stated as what the text is, not how a parser finds it.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Canonical use decimal
+from Rattle.safereq_core.specs.Grammar use AllOf, Filled, StartsIn, is_digit, is_hexdig, within
+
+-- IPv4: four decimal octets 0–255 (decimal never writes a leading zero).
+abbrev pub IPv4 : List ℕ → Type 0
+IPv4 text = (a b c d : ℕ) × (a ≤ 255) × (b ≤ 255) × (c ≤ 255) × (d ≤ 255)
+  × (text ≡ decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ decimal d))))))
+
+-- reg-name: lowercase LDH labels, 1–63 octets, no "-" at either end, joined by ".", at most 253 octets, no
+-- trailing dot, and a last label that doesn't look like a number (all digits, or 0x and hex digits).
+abbrev pub is_ldh_lower : ℕ → Bool
+is_ldh_lower x = within 97 122 x || is_digit x || eqb x 45
+
+abbrev pub Label : List ℕ → Type 0
+Label l = Filled l × (leb (length l) 63 ≡ true) × AllOf is_ldh_lower l
+  × StartsIn (λ x. not (eqb x 45)) l × StartsIn (λ x. not (eqb x 45)) (rev l)
+  where
+    rev : List ℕ → List ℕ
+    rev [] = []
+    rev (x ∷ xs) = rev xs ++ (x ∷ [])
+
+abbrev pub dotted : List (List ℕ) → List ℕ
+dotted [] = []
+dotted (l ∷ []) = l
+dotted (l ∷ (m ∷ ms)) = l ++ (46 ∷ dotted (m ∷ ms))
+
+abbrev pub Labels : List (List ℕ) → Type 0
+Labels [] = ⊥
+Labels (l ∷ []) = Label l
+Labels (l ∷ (m ∷ ms)) = Label l × Labels (m ∷ ms)
+
+abbrev pub last_of : List (List ℕ) → List ℕ
+last_of [] = []
+last_of (l ∷ []) = l
+last_of (l ∷ (m ∷ ms)) = last_of (m ∷ ms)
+
+abbrev pub looks_numeric : List ℕ → Bool
+looks_numeric [] = false
+looks_numeric (x ∷ xs) = all_of is_digit (x ∷ xs) || hex_form (x ∷ xs)
+  where
+    all_of : (ℕ → Bool) → List ℕ → Bool
+    all_of p [] = true
+    all_of p (y ∷ ys) = p y && all_of p ys
+    hex_form : List ℕ → Bool
+    hex_form [] = false
+    hex_form (y ∷ []) = false
+    hex_form (y ∷ (z ∷ zs)) = eqb y 48 && eqb z 120 && all_of is_hexdig zs
+
+abbrev pub RegName : List ℕ → Type 0
+RegName text = (labels : List (List ℕ)) × Labels labels × (text ≡ dotted labels) × (leb (length text) 253 ≡ true)
+  × (looks_numeric (last_of labels) ≡ false)
+
+-- IPv6 (RFC 5952): eight 16-bit groups in lowercase hex without leading zeros; the longest run of two or
+-- more zero groups (the first of equal runs) is written "::"; with no such run, all eight are written.
+abbrev pub hex_digit_text : ℕ → ℕ
+hex_digit_text d = cond (ltb d 10) (48 + d) (87 + d)
+
+abbrev pub hex_with : ℕ → ℕ → List ℕ
+hex_with zero n = []
+hex_with (suc fuel) n = cond (ltb n 16) (hex_digit_text n ∷ []) (hex_with fuel (n / 16) ++ (hex_digit_text (n % 16) ∷ []))
+
+abbrev pub hex_text : ℕ → List ℕ
+hex_text n = hex_with (suc n) n
+
+abbrev pub coloned : List ℕ → List ℕ
+coloned [] = []
+coloned (g ∷ []) = hex_text g
+coloned (g ∷ (h ∷ hs)) = hex_text g ++ (58 ∷ coloned (h ∷ hs))
+
+-- Length of the longest run of zeros.
+abbrev pub longest_zeros : List ℕ → ℕ
+longest_zeros gs = go 0 0 gs
+  where
+    go : ℕ → ℕ → List ℕ → ℕ
+    go best run [] = cond (ltb best run) run best
+    go best run (g ∷ hs) = cond (eqb g 0) (go best (run + 1) hs) (go (cond (ltb best run) run best) 0 hs)
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc k) = 0 ∷ zeros k
+
+abbrev pub Groups : List ℕ → Type 0
+Groups gs = (length gs ≡ 8) × AllOf (λ g. ltb g 65536) gs
+
+abbrev pub IPv6Text : List ℕ → Type 0
+IPv6Text text =
+  (gs : List ℕ) × Groups gs
+  × ( ((longest_zeros gs < 2) × (text ≡ coloned gs))
+    ⊎ ((pre post : List ℕ) × (k : ℕ) × (2 ≤ k) × (gs ≡ pre ++ (zeros k ++ post))
+       × (longest_zeros pre < k) × (longest_zeros post ≤ k)
+       × StartsIn (λ g. not (eqb g 0)) post × StartsIn (λ g. not (eqb g 0)) (rev pre)
+       × (text ≡ coloned pre ++ (58 ∷ (58 ∷ coloned post)))) )
+  where
+    rev : List ℕ → List ℕ
+    rev [] = []
+    rev (x ∷ xs) = rev xs ++ (x ∷ [])
+
+-- A host as the canonical view holds it: the host, then ":" and the port if the request gave one (1–65535).
+abbrev pub HostName : List ℕ → Type 0
+HostName text = RegName text ⊎ IPv4 text ⊎ ((v6 : List ℕ) × IPv6Text v6 × (text ≡ 91 ∷ (v6 ++ (93 ∷ []))))
+
+abbrev pub Port : List ℕ → Type 0
+Port [] = Unit
+Port (x ∷ xs) = (p : ℕ) × (1 ≤ p) × (p ≤ 65535) × ((x ∷ xs) ≡ 58 ∷ decimal p)
+
+abbrev pub CanonicalHost : List ℕ → Type 0
+CanonicalHost h = (name port : List ℕ) × HostName name × Port port × (h ≡ name ++ port)

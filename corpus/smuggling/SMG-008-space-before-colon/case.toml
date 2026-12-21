@@ -1,0 +1,8 @@
+id     = "SMG-008"
+title  = "Whitespace between Transfer-Encoding field name and colon"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "space_before_colon"
+refs   = ["CWE-444", "RFC 9112 §5.1"]
+tags   = ["smuggling", "framing", "headers"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding : chunked\r\n\r\n0\r\n\r\n'

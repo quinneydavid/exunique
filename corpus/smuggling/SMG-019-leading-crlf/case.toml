@@ -1,0 +1,8 @@
+id     = "SMG-019"
+title  = "Leading CRLF before request line"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "leading_whitespace"
+refs   = ["RFC 9112 §2.2", "SPEC §A3"]
+tags   = ["smuggling", "request-line"]
+source = '\r\nGET / HTTP/1.1\r\nHost: example.com\r\n\r\n'

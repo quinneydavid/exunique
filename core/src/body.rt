@@ -1,0 +1,216 @@
+//! The message body (SPEC.md §A5.5, §A5.6).
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Accepts use BodyFits };
+ghost { from native.List use drop };
+ghost { from native.List use get_elem? };
+ghost { from Rattle.safereq_core.specs.Grammar use Body, ExtOk, Framing as GFraming };
+ghost { from Rattle.safereq_core.specs.Code use slice };
+ghost { from Rattle.safereq_core.specs.Code use compat_of, framing_is };
+
+use crate::chars::{hex_value, is_hexdig, is_tchar, CR, LF};
+use crate::fields::Framing;
+use crate::profile::Profile;
+use crate::reason::Reason;
+use crate::{fail, Fail};
+
+/// Gives the decoded body, which starts at `input[start]`.
+#[total]
+pub fn read(input: &[u8], start: usize, framing: &Framing, profile: &Profile) -> Result<Vec<u8>, Fail>
+    requires { start ≤ length input.now }
+    ensures {
+        elim result [
+            Err f ↦ ((g : GFraming) → (body : List ℕ) → framing_is framing.now g
+                  → BodyFits (compat_of profile.now) profile.now.limits g (drop start input.now) body → ⊥)
+                  × ((more : List ℕ) (g : GFraming) (body : List ℕ) → framing_is framing.now g
+                     → BodyFits (compat_of profile.now) profile.now.limits g (drop start (input.now ++ more)) body
+                     → f.offset ≡ length input.now)
+          | Ok body ↦ (g : GFraming) → framing_is framing.now g
+                    → Body (compat_of profile.now) g (drop start input.now) body
+                    × (((n : ℕ) → g ≡ GFraming.length_of n → n ≤ profile.now.limits.max_body)
+                       → BodyFits (compat_of profile.now) profile.now.limits g (drop start input.now) body)
+        ]
+    }
+{
+    match framing {
+        Framing::None => {
+            if start < input.len() {
+                return fail(Reason::TrailingData, start);
+            }
+            Ok(Vec::new())
+        }
+        Framing::Length(n) => {
+            let available = (input.len() - start) as u64;
+            if available < *n {
+                return fail(Reason::IncompleteBody, input.len());
+            }
+            let end = start + *n as usize;
+            if end < input.len() {
+                return fail(Reason::TrailingData, end);
+            }
+            Ok(input[start..end].to_vec())
+        }
+        Framing::Chunked => chunked(input, start, profile),
+    }
+}
+
+/// Expects CRLF at `pos`. A missing octet means the body is incomplete.
+/// As in line_end, the empty suffix recovers rejection of the current input.
+/// A nonempty suffix can help only at an end-of-buffer failure.
+#[total]
+fn crlf(input: &[u8], pos: usize) -> Result<usize, Fail>
+    requires { pos ≤ length input.now }
+    ensures {
+        elim result [
+            Err f ↦ (pos ≡ length input.now → f.offset ≡ length input.now)
+                  × ((more : List ℕ) → (f.offset ≡ length input.now → more ≡ [])
+                     → get_elem? (input.now ++ more) pos ≡ Some 13
+                     → get_elem? (input.now ++ more) (pos + 1) ≡ Some 10 → ⊥)
+          | Ok next ↦ (next ≡ pos + 2) × (next ≤ length input.now)
+                    × (get_elem? input.now pos ≡ Some 13) × (get_elem? input.now (pos + 1) ≡ Some 10)
+        ]
+    }
+{
+    if pos >= input.len() {
+        return fail(Reason::IncompleteBody, input.len());
+    }
+    if input[pos] != CR {
+        return fail(Reason::BadChunk, pos);
+    }
+    if pos + 1 >= input.len() {
+        return fail(Reason::IncompleteBody, input.len());
+    }
+    if input[pos + 1] != LF {
+        return fail(Reason::BadChunk, pos + 1);
+    }
+    Ok(pos + 2)
+}
+
+#[total]
+fn chunked(input: &[u8], start: usize, profile: &Profile) -> Result<Vec<u8>, Fail>
+    requires { start ≤ length input.now }
+    ensures {
+        elim result [
+            Err f ↦ (more : List ℕ) → (f.offset ≡ length input.now → more ≡ [])
+                  → (body : List ℕ) → BodyFits (compat_of profile.now) profile.now.limits GFraming.chunked
+                      (drop start (input.now ++ more)) body → ⊥
+          | Ok body ↦ BodyFits (compat_of profile.now) profile.now.limits GFraming.chunked (drop start input.now) body
+        ]
+    }
+{
+    let limits = profile.limits();
+    let mut body: Vec<u8> = Vec::new();
+    let mut total: u64 = 0;
+    let mut chunks: usize = 0;
+    let mut pos = start;
+    'chunk: loop {
+        let ds = pos;
+        'hex: while pos < input.len() && is_hexdig(input[pos]) {
+            if pos - ds >= 16 {
+                return fail(Reason::BadChunk, pos);
+            }
+            pos += 1;
+        }
+        if pos == ds {
+            if pos >= input.len() {
+                return fail(Reason::IncompleteBody, input.len());
+            }
+            return fail(Reason::BadChunk, pos);
+        }
+        if input[ds] == b'0' && pos - ds > 1 {
+            return fail(Reason::BadChunk, ds);
+        }
+        let mut size: u64 = 0;
+        let mut k = ds;
+        while k < pos {
+            size = size * 16 + hex_value(input[k]) as u64;
+            k += 1;
+        }
+        if pos < input.len() && input[pos] == b';' {
+            if !profile.is_compat() {
+                return fail(Reason::ChunkExt, pos);
+            }
+            pos = extensions(input, pos)?;
+        }
+        // Once the size line's delimiter is visible, every completion agrees
+        // on the size, the chunk limits and where the next CRLF belongs.
+        prove! {
+            (more : List ℕ) → (pos ≡ length input.now → more ≡ []) → (decoded : List ℕ)
+            → BodyFits (compat_of profile.now) profile.now.limits GFraming.chunked
+                (drop start (input.now ++ more)) decoded
+            → (tail : List ℕ) × (drop pos (input.now ++ more) ≡ 13 ∷ 10 ∷ tail)
+              × (size ≡ 0 → tail ≡ [ 13, 10 ])
+              × (size ≢ 0 → (chunks + 1 ≤ limits.now.max_chunk_count) × (total + size ≤ limits.now.max_body)
+                × (rem : List ℕ) × (drop size tail ≡ 13 ∷ 10 ∷ rem) × (size ≤ length tail))
+        };
+        pos = crlf(input, pos)?;
+        if size == 0 {
+            break;
+        }
+        chunks += 1;
+        if chunks > limits.max_chunk_count {
+            return fail(Reason::TooManyChunks, ds);
+        }
+        if size > limits.max_body || size > limits.max_body - total {
+            return fail(Reason::BodyTooLarge, ds);
+        }
+        let n = size as usize;
+        if input.len() - pos < n {
+            return fail(Reason::IncompleteBody, input.len());
+        }
+        body.extend_from_slice(&input[pos..pos + n]);
+        total += size;
+        pos = crlf(input, pos + n)?;
+    }
+    // After `0 CRLF`: no trailer fields, only the final CRLF.
+    if pos < input.len() && input[pos] != CR {
+        let reason = if is_tchar(input[pos]) { Reason::Trailers } else { Reason::BadChunk };
+        return fail(reason, pos);
+    }
+    pos = crlf(input, pos)?;
+    if pos < input.len() {
+        return fail(Reason::TrailingData, pos);
+    }
+    Ok(body)
+}
+
+/// Compat mode: `*( ";" token [ "=" token ] )` with no whitespace, discarded.
+#[total]
+fn extensions(input: &[u8], mut pos: usize) -> Result<usize, Fail>
+    requires { pos ≤ length input.now }
+    ensures {
+        elim result [
+            Err f ↦ (more : List ℕ) → (f.offset ≡ length input.now → more ≡ [])
+                  → (ext : List ℕ) → (rest : List ℕ)
+                  → drop pos (input.now ++ more) ≡ ext ++ (13 ∷ rest) → ExtOk true ext → ⊥
+          | Ok next ↦ (pos ≤ next) × (next ≤ length input.now) × ExtOk true (slice input.now pos next)
+                    × ((more : List ℕ) → (next ≡ length input.now → more ≡ [])
+                       → (ext : List ℕ) → (rest : List ℕ)
+                       → drop pos (input.now ++ more) ≡ ext ++ (13 ∷ rest) → ExtOk true ext
+                       → slice input.now pos next ≡ ext)
+        ]
+    }
+{
+    'ext: while pos < input.len() && input[pos] == b';' {
+        pos += 1;
+        let name = pos;
+        'name: while pos < input.len() && is_tchar(input[pos]) {
+            pos += 1;
+        }
+        if pos == name {
+            return fail(Reason::ChunkExt, pos.min(input.len()));
+        }
+        if pos < input.len() && input[pos] == b'=' {
+            pos += 1;
+            let value = pos;
+            'val: while pos < input.len() && is_tchar(input[pos]) {
+                pos += 1;
+            }
+            if pos == value {
+                return fail(Reason::ChunkExt, pos.min(input.len()));
+            }
+        }
+    }
+    Ok(pos)
+}

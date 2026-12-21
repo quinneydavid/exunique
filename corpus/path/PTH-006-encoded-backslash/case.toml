@@ -1,0 +1,8 @@
+id     = "PTH-006"
+title  = "Percent-encoded backslash in path"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "encoded_separator"
+refs   = ["SPEC §A4.3"]
+tags   = ["path", "bypass", "encoding"]
+source = 'GET /admin%5cusers HTTP/1.1\r\nHost: example.com\r\n\r\n'

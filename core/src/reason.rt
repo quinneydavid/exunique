@@ -1,0 +1,219 @@
+//! Reason codes (SPEC.md §A10). A stable enum: codes may be added, never changed.
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Code use status_of };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    LeadingWhitespace,
+    BadRequestLine,
+    MethodNotAllowed,
+    BadVersion,
+    BareLf,
+    BareCr,
+    RequestLineTooLong,
+    AbsoluteForm,
+    UnsupportedTargetForm,
+    Fragment,
+    BadTargetChar,
+    BadPercent,
+    EncodedSeparator,
+    EncodedDot,
+    EncodedControl,
+    DoubleEncoding,
+    BadUtf8,
+    EmptySegment,
+    DotSegment,
+    TrailingSlash,
+    PathTooDeep,
+    EmptyQuery,
+    EmptyParam,
+    BadParamName,
+    DuplicateParam,
+    TooManyParams,
+    BadFieldLine,
+    SpaceBeforeColon,
+    ObsFold,
+    BadFieldChar,
+    IncompleteHead,
+    MissingHost,
+    DuplicateHost,
+    BadHost,
+    HostNotAllowed,
+    DuplicateField,
+    BadContentLength,
+    ClAndTe,
+    UnsupportedTe,
+    IncompleteBody,
+    TrailingData,
+    BadChunk,
+    ChunkExt,
+    Trailers,
+    TooManyChunks,
+    BadConnection,
+    UpgradeUnsupported,
+    BadExpect,
+    OverrideHeader,
+    ForwardingHeader,
+    FieldLineTooLong,
+    HeadersTooLarge,
+    TooManyHeaders,
+    BodyTooLarge,
+    /// Added in this implementation: a `te` field other than `trailers` (§A5.7 names no code).
+    BadTe,
+}
+
+impl Reason {
+    /// Every code, in the order of §A10 (then additions).
+    pub const ALL: [Reason; 55] = [
+        Reason::LeadingWhitespace,
+        Reason::BadRequestLine,
+        Reason::MethodNotAllowed,
+        Reason::BadVersion,
+        Reason::BareLf,
+        Reason::BareCr,
+        Reason::RequestLineTooLong,
+        Reason::AbsoluteForm,
+        Reason::UnsupportedTargetForm,
+        Reason::Fragment,
+        Reason::BadTargetChar,
+        Reason::BadPercent,
+        Reason::EncodedSeparator,
+        Reason::EncodedDot,
+        Reason::EncodedControl,
+        Reason::DoubleEncoding,
+        Reason::BadUtf8,
+        Reason::EmptySegment,
+        Reason::DotSegment,
+        Reason::TrailingSlash,
+        Reason::PathTooDeep,
+        Reason::EmptyQuery,
+        Reason::EmptyParam,
+        Reason::BadParamName,
+        Reason::DuplicateParam,
+        Reason::TooManyParams,
+        Reason::BadFieldLine,
+        Reason::SpaceBeforeColon,
+        Reason::ObsFold,
+        Reason::BadFieldChar,
+        Reason::IncompleteHead,
+        Reason::MissingHost,
+        Reason::DuplicateHost,
+        Reason::BadHost,
+        Reason::HostNotAllowed,
+        Reason::DuplicateField,
+        Reason::BadContentLength,
+        Reason::ClAndTe,
+        Reason::UnsupportedTe,
+        Reason::IncompleteBody,
+        Reason::TrailingData,
+        Reason::BadChunk,
+        Reason::ChunkExt,
+        Reason::Trailers,
+        Reason::TooManyChunks,
+        Reason::BadConnection,
+        Reason::UpgradeUnsupported,
+        Reason::BadExpect,
+        Reason::OverrideHeader,
+        Reason::ForwardingHeader,
+        Reason::FieldLineTooLong,
+        Reason::HeadersTooLarge,
+        Reason::TooManyHeaders,
+        Reason::BodyTooLarge,
+        Reason::BadTe,
+    ];
+
+    /// The reason with this wire name.
+    #[total]
+    pub fn from_code(code: &str) -> Option<Reason> {
+        let mut i = 0;
+        while i < Reason::ALL.len() {
+            if Reason::ALL[i].code() == code {
+                return Some(Reason::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// The stable wire name, as in §A10.
+    #[total]
+    pub fn code(self) -> &'static str {
+        match self {
+            Reason::LeadingWhitespace => "leading_whitespace",
+            Reason::BadRequestLine => "bad_request_line",
+            Reason::MethodNotAllowed => "method_not_allowed",
+            Reason::BadVersion => "bad_version",
+            Reason::BareLf => "bare_lf",
+            Reason::BareCr => "bare_cr",
+            Reason::RequestLineTooLong => "request_line_too_long",
+            Reason::AbsoluteForm => "absolute_form",
+            Reason::UnsupportedTargetForm => "unsupported_target_form",
+            Reason::Fragment => "fragment",
+            Reason::BadTargetChar => "bad_target_char",
+            Reason::BadPercent => "bad_percent",
+            Reason::EncodedSeparator => "encoded_separator",
+            Reason::EncodedDot => "encoded_dot",
+            Reason::EncodedControl => "encoded_control",
+            Reason::DoubleEncoding => "double_encoding",
+            Reason::BadUtf8 => "bad_utf8",
+            Reason::EmptySegment => "empty_segment",
+            Reason::DotSegment => "dot_segment",
+            Reason::TrailingSlash => "trailing_slash",
+            Reason::PathTooDeep => "path_too_deep",
+            Reason::EmptyQuery => "empty_query",
+            Reason::EmptyParam => "empty_param",
+            Reason::BadParamName => "bad_param_name",
+            Reason::DuplicateParam => "duplicate_param",
+            Reason::TooManyParams => "too_many_params",
+            Reason::BadFieldLine => "bad_field_line",
+            Reason::SpaceBeforeColon => "space_before_colon",
+            Reason::ObsFold => "obs_fold",
+            Reason::BadFieldChar => "bad_field_char",
+            Reason::IncompleteHead => "incomplete_head",
+            Reason::MissingHost => "missing_host",
+            Reason::DuplicateHost => "duplicate_host",
+            Reason::BadHost => "bad_host",
+            Reason::HostNotAllowed => "host_not_allowed",
+            Reason::DuplicateField => "duplicate_field",
+            Reason::BadContentLength => "bad_content_length",
+            Reason::ClAndTe => "cl_and_te",
+            Reason::UnsupportedTe => "unsupported_te",
+            Reason::IncompleteBody => "incomplete_body",
+            Reason::TrailingData => "trailing_data",
+            Reason::BadChunk => "bad_chunk",
+            Reason::ChunkExt => "chunk_ext",
+            Reason::Trailers => "trailers",
+            Reason::TooManyChunks => "too_many_chunks",
+            Reason::BadConnection => "bad_connection",
+            Reason::UpgradeUnsupported => "upgrade_unsupported",
+            Reason::BadExpect => "bad_expect",
+            Reason::OverrideHeader => "override_header",
+            Reason::ForwardingHeader => "forwarding_header",
+            Reason::FieldLineTooLong => "field_line_too_long",
+            Reason::HeadersTooLarge => "headers_too_large",
+            Reason::TooManyHeaders => "too_many_headers",
+            Reason::BodyTooLarge => "body_too_large",
+            Reason::BadTe => "bad_te",
+        }
+    }
+
+    /// The HTTP status a gateway should answer with (§A10).
+    #[total]
+    pub fn status(self) -> u16
+        ensures { result ≡ status_of self }
+    {
+        match self {
+            Reason::MethodNotAllowed => 405,
+            Reason::BadVersion => 505,
+            Reason::RequestLineTooLong | Reason::PathTooDeep | Reason::TooManyParams => 414,
+            Reason::HostNotAllowed => 421,
+            Reason::UnsupportedTe => 501,
+            Reason::BadExpect => 417,
+            Reason::FieldLineTooLong | Reason::HeadersTooLarge | Reason::TooManyHeaders => 431,
+            Reason::BodyTooLarge => 413,
+            _ => 400,
+        }
+    }
+}

@@ -1,0 +1,8 @@
+id     = "SMG-010"
+title  = "Bare LF line endings in head"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bare_lf"
+refs   = ["CWE-444", "RFC 9112 §2.2"]
+tags   = ["smuggling", "framing", "line-ending"]
+source = 'GET / HTTP/1.1\nHost: example.com\n\n'

@@ -1,0 +1,11 @@
+# Minimal default Traefik static configuration (Traefik 3.8.3).
+# Sets only a plain HTTP entryPoint on :8080 and the file provider pointing at
+# the companion dynamic routing file; no HTTP parsing or normalization tuning.
+
+entryPoints:
+  web:
+    address: ":8080"
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml

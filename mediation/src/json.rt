@@ -1,0 +1,356 @@
+//! RFC 8259 structural grammar. The stack stores one continuation per open container.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Json as model };
+
+use crate::lex::{tokens, Atom};
+use crate::number::valid;
+
+/// The projection needed for claims. Nested containers are fully validated
+/// before being reduced to Strings or Other.
+#[derive(Drop, Clone)]
+pub(crate) enum Value {
+    Text(Vec<u8>),
+    Strings(Vec<Vec<u8>>),
+    Number(Vec<u8>),
+    Other,
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Entry {
+    Member(Vec<u8>, Value),
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Doc {
+    Object(Vec<Entry>),
+    Scalar(Value),
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Frame {
+    Root,
+    // Key and Item allow an immediate closing delimiter only on entry.
+    Key(Vec<Entry>, bool),
+    Colon(Vec<Entry>, Vec<u8>),
+    FieldValue(Vec<Entry>, Vec<u8>),
+    AfterField(Vec<Entry>),
+    // None marks an array with at least one non-string element.
+    Item(Option<Vec<Vec<u8>>>, bool),
+    AfterItem(Option<Vec<Vec<u8>>>),
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Parser {
+    // Each open container saves its parent here until close delivers the value.
+    At(Vec<Frame>, Frame),
+    Done(Doc),
+    Error,
+}
+
+#[total]
+fn duplicate(v: &Value) -> Value
+    ensures { result ≡ model.duplicate v.now }
+{
+    v.clone()
+}
+
+#[total]
+fn find(name: &[u8], st: Option<Value>, entry: &Entry) -> Option<Value>
+    ensures { result ≡ model.find name.now st entry.now }
+{
+    match entry {
+        Entry::Member(k, v) => {
+            if k.as_slice() == name {
+                Some(duplicate(v))
+            } else {
+                st
+            }
+        }
+    }
+}
+
+#[total]
+pub(crate) fn lookup(name: &[u8], xs: &[Entry]) -> Option<Value>
+    ensures { result ≡ model.lookup name.now xs.now }
+{
+    let mut st = None;
+    for x in xs {
+        st = find(name, st, x);
+    }
+    st
+}
+
+#[total]
+fn fresh(name: &[u8], xs: &[Entry]) -> bool
+    ensures { result ≡ model.fresh name.now xs.now }
+{
+    match lookup(name, xs) {
+        None => true,
+        Some(v) => false,
+    }
+}
+
+#[total]
+pub(crate) fn insert(xs: Vec<Entry>, v: Entry) -> Vec<Entry>
+    ensures { result ≡ model.insert xs v }
+{
+    let mut out = xs;
+    out.push(v);
+    out
+}
+
+#[total]
+pub(crate) fn push_frame(xs: Vec<Frame>, v: Frame) -> Vec<Frame>
+    ensures { result ≡ model.push_frame xs v }
+{
+    let mut out = xs;
+    out.push(v);
+    out
+}
+
+#[total]
+pub(crate) fn push_text(xs: Vec<Vec<u8>>, v: Vec<u8>) -> Vec<Vec<u8>>
+    ensures { result ≡ model.push_text xs v }
+{
+    let mut out = xs;
+    out.push(v);
+    out
+}
+
+#[total]
+fn collect(xs: Vec<Vec<u8>>, v: Value) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ model.collect xs v }
+{
+    match v {
+        Value::Text(t) => Some(push_text(xs, t)),
+        Value::Strings(_) => None,
+        Value::Number(_) => None,
+        Value::Other => None,
+    }
+}
+
+#[total]
+fn item(xs: Option<Vec<Vec<u8>>>, v: Value) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ model.item xs v }
+{
+    match xs {
+        Some(ts) => collect(ts, v),
+        None => None,
+    }
+}
+
+#[total]
+fn summary(doc: Doc) -> Value
+    ensures { result ≡ model.summary doc }
+{
+    match doc {
+        Doc::Scalar(v) => v,
+        Doc::Object(_) => Value::Other,
+    }
+}
+
+#[total]
+fn deliver(stack: Vec<Frame>, f: Frame, doc: Doc) -> Parser
+    ensures { result ≡ model.deliver stack f doc }
+{
+    match f {
+        Frame::Root => Parser::Done(doc),
+        Frame::Key(_, _) => Parser::Error,
+        Frame::Colon(_, _) => Parser::Error,
+        Frame::FieldValue(fs, k) => Parser::At(
+            stack,
+            Frame::AfterField(insert(fs, Entry::Member(k, summary(doc)))),
+        ),
+        Frame::AfterField(_) => Parser::Error,
+        Frame::Item(xs, first) => Parser::At(stack, Frame::AfterItem(item(xs, summary(doc)))),
+        Frame::AfterItem(_) => Parser::Error,
+    }
+}
+
+#[total]
+fn close(stack: Vec<Frame>, doc: Doc) -> Parser
+    ensures { result ≡ model.close stack doc }
+{
+    let mut rest = stack;
+    match rest.pop() {
+        None => Parser::Error,
+        Some(f) => deliver(rest, f, doc),
+    }
+}
+
+#[total]
+fn array(xs: Option<Vec<Vec<u8>>>) -> Doc
+    ensures { result ≡ model.array xs }
+{
+    match xs {
+        None => Doc::Scalar(Value::Other),
+        Some(ts) => Doc::Scalar(Value::Strings(ts)),
+    }
+}
+
+#[total]
+fn open_container(stack: Vec<Frame>, f: Frame, b: u8) -> Parser
+    ensures { result ≡ model.open_container stack f b }
+{
+    if 16 <= stack.len() {
+        Parser::Error
+    } else if b == b'{' {
+        Parser::At(push_frame(stack, f), Frame::Key(vec![], true))
+    } else if b == b'[' {
+        Parser::At(push_frame(stack, f), Frame::Item(Some(vec![]), true))
+    } else {
+        Parser::Error
+    }
+}
+
+#[total]
+fn bare(stack: Vec<Frame>, f: Frame, xs: Vec<u8>) -> Parser
+    ensures { result ≡ model.bare stack f xs }
+{
+    if xs.as_slice() == b"true" || xs.as_slice() == b"false" || xs.as_slice() == b"null" {
+        deliver(stack, f, Doc::Scalar(Value::Other))
+    } else if valid(&xs) {
+        deliver(stack, f, Doc::Scalar(Value::Number(xs)))
+    } else {
+        Parser::Error
+    }
+}
+
+#[total]
+fn value(stack: Vec<Frame>, f: Frame, a: Atom) -> Parser
+    ensures { result ≡ model.value stack f a }
+{
+    match a {
+        Atom::Punct(b) => open_container(stack, f, b),
+        Atom::Bare(xs) => bare(stack, f, xs),
+        Atom::StringLit(t) => deliver(stack, f, Doc::Scalar(Value::Text(t))),
+    }
+}
+
+#[total]
+fn is_punct(a: &Atom, b: u8) -> bool
+    ensures { result ≡ model.is_punct a.now b }
+{
+    match a {
+        Atom::Punct(x) => *x == b,
+        Atom::Bare(_) => false,
+        Atom::StringLit(_) => false,
+    }
+}
+
+#[total]
+fn key(stack: Vec<Frame>, fs: Vec<Entry>, empty: bool, a: Atom) -> Parser
+    ensures { result ≡ model.key stack fs empty a }
+{
+    match a {
+        Atom::Punct(b) => {
+            if empty && b == b'}' {
+                close(stack, Doc::Object(fs))
+            } else {
+                Parser::Error
+            }
+        }
+        Atom::Bare(_) => Parser::Error,
+        Atom::StringLit(t) => {
+            if fresh(&t, &fs) {
+                Parser::At(stack, Frame::Colon(fs, t))
+            } else {
+                Parser::Error
+            }
+        }
+    }
+}
+
+#[total]
+fn advance(stack: Vec<Frame>, f: Frame, a: Atom) -> Parser
+    ensures { result ≡ model.advance stack f a }
+{
+    match f {
+        Frame::Root => value(stack, Frame::Root, a),
+        Frame::Key(ks, empty) => key(stack, ks, empty, a),
+        Frame::Colon(ms, name) => {
+            if is_punct(&a, b':') {
+                Parser::At(stack, Frame::FieldValue(ms, name))
+            } else {
+                Parser::Error
+            }
+        }
+        Frame::FieldValue(fs, k) => value(stack, Frame::FieldValue(fs, k), a),
+        Frame::AfterField(os) => {
+            if is_punct(&a, b',') {
+                Parser::At(stack, Frame::Key(os, false))
+            } else if is_punct(&a, b'}') {
+                close(stack, Doc::Object(os))
+            } else {
+                Parser::Error
+            }
+        }
+        Frame::Item(xs, first) => {
+            if first && is_punct(&a, b']') {
+                close(stack, array(xs))
+            } else {
+                value(stack, Frame::Item(xs, first), a)
+            }
+        }
+        Frame::AfterItem(ys) => {
+            if is_punct(&a, b',') {
+                Parser::At(stack, Frame::Item(ys, false))
+            } else if is_punct(&a, b']') {
+                close(stack, array(ys))
+            } else {
+                Parser::Error
+            }
+        }
+    }
+}
+
+#[total]
+fn step(st: Parser, a: &Atom) -> Parser
+    ensures { result ≡ model.step st a.now }
+{
+    match st {
+        Parser::At(stack, f) => advance(stack, f, a.clone()),
+        Parser::Done(_) => Parser::Error,
+        Parser::Error => Parser::Error,
+    }
+}
+
+#[total]
+fn parse(xs: &[Atom]) -> Parser
+    ensures { result ≡ model.parse xs.now }
+{
+    let mut st = Parser::At(vec![], Frame::Root);
+    for x in xs {
+        st = step(st, x);
+    }
+    st
+}
+
+#[total]
+fn document(xs: &[Atom]) -> Option<Doc>
+    ensures { result ≡ model.document xs.now }
+{
+    match parse(xs) {
+        Parser::At(_, _) => None,
+        Parser::Done(d) => Some(d),
+        Parser::Error => None,
+    }
+}
+
+#[total]
+fn parsed(ts: Option<Vec<Atom>>) -> Option<Doc>
+    ensures { result ≡ model.parsed ts }
+{
+    match ts {
+        None => None,
+        Some(xs) => document(&xs),
+    }
+}
+
+#[total]
+pub(crate) fn json(xs: &[u8]) -> Option<Doc>
+    ensures { result ≡ model.json xs.now }
+{
+    parsed(tokens(xs))
+}

@@ -1,0 +1,338 @@
+-- SafeReq's request grammar (SPEC.md §B3) as relations on octet lists.
+--
+-- `Syntax compat input p` says how `input` splits into the parts of the parse `p`: the head's lines (§A2,
+-- §A5.1), the request line (§A3), the target's form, segments and parameters (§A4), each field's name and
+-- value (§A5.1), and the body under its framing (§A5.5, §A5.6). It holds everything that decides where one
+-- part ends and the next begins. What is then checked of each part (hosts, singletons, percent rules,
+-- limits, allowed methods) is a condition on `p` alone, so it can't add a second parse; theorem T2 is
+-- about `Syntax`, and holds for `Syntax × Valid` with any `Valid`.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, reverse
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Octets.
+abbrev pub CR : ℕ
+CR = 13
+abbrev pub LF : ℕ
+LF = 10
+abbrev pub SP : ℕ
+SP = 32
+abbrev pub HTAB : ℕ
+HTAB = 9
+
+abbrev pub within : ℕ → ℕ → ℕ → Bool
+within lo hi x = leb lo x && leb x hi
+
+-- Octet classes (RFC 5234, RFC 9110 §5.6.2, SPEC.md §A4.2).
+abbrev pub is_alpha : ℕ → Bool
+is_alpha x = within 65 90 x || within 97 122 x
+abbrev pub is_digit : ℕ → Bool
+is_digit x = within 48 57 x
+abbrev pub is_hexdig : ℕ → Bool
+is_hexdig x = is_digit x || within 65 70 x || within 97 102 x
+abbrev pub is_ws : ℕ → Bool
+is_ws x = eqb x SP || eqb x HTAB
+-- tchar: "!" "#" "$" "%" "&" "'" "*" "+" "-" "." "^" "_" "`" "|" "~" DIGIT ALPHA
+abbrev pub is_tchar : ℕ → Bool
+is_tchar x = is_alpha x || is_digit x || eqb x 33 || within 35 39 x || eqb x 42 || eqb x 43 || eqb x 45
+  || eqb x 46 || eqb x 94 || eqb x 95 || eqb x 96 || eqb x 124 || eqb x 126
+abbrev pub is_unreserved : ℕ → Bool
+is_unreserved x = is_alpha x || is_digit x || eqb x 45 || eqb x 46 || eqb x 95 || eqb x 126
+-- sub-delims without ";": "!" "$" "&" "'" "(" ")" "*" "+" "," "="
+abbrev pub is_sub_delim : ℕ → Bool
+is_sub_delim x = eqb x 33 || eqb x 36 || within 38 44 x || eqb x 61
+-- §A4.2: unreserved, sub-delims without ";", ":" "@" "/" "?" "%".
+abbrev pub is_target_char : ℕ → Bool
+is_target_char x = is_unreserved x || is_sub_delim x || eqb x 58 || eqb x 64 || eqb x 47 || eqb x 63 || eqb x 37
+-- §A5.1: VCHAR in a field value; compat also allows obs-text (≥ 0x80).
+abbrev pub is_field_vchar : Bool → ℕ → Bool
+is_field_vchar compat x = within 33 126 x || (compat && leb 128 x)
+
+-- Every octet is in the class.
+abbrev pub AllOf : (ℕ → Bool) → List ℕ → Type 0
+AllOf p [] = Unit
+AllOf p (x ∷ xs) = (p x ≡ true) × AllOf p xs
+
+-- Not empty.
+abbrev pub Filled : List ℕ → Type 0
+Filled [] = ⊥
+Filled (x ∷ xs) = Unit
+
+-- Starts with an octet of the class, or is empty.
+abbrev pub StartsIn : (ℕ → Bool) → List ℕ → Type 0
+StartsIn p [] = Unit
+StartsIn p (x ∷ xs) = p x ≡ true
+
+-- Values of digit strings (callers check the digits).
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit x = elim (leb x 57) [ true ↦ x - 48 | false ↦ elim (leb x 70) [ true ↦ x - 55 | false ↦ x - 87 ] ]
+abbrev pub hex_from : ℕ → List ℕ → ℕ
+hex_from acc [] = acc
+hex_from acc (x ∷ xs) = hex_from (acc * 16 + hex_digit x) xs
+abbrev pub dec_from : ℕ → List ℕ → ℕ
+dec_from acc [] = acc
+dec_from acc (x ∷ xs) = dec_from (acc * 10 + (x - 48)) xs
+
+-- ASCII lowercase, for field names and the values of framing fields.
+abbrev pub lower : ℕ → ℕ
+lower x = elim (within 65 90 x) [ true ↦ x + 32 | false ↦ x ]
+abbrev pub lowered : List ℕ → List ℕ
+lowered [] = []
+lowered (x ∷ xs) = lower x ∷ lowered xs
+
+-- §A2, §A5.1 ----------------------------------------------------------------------------------------------
+
+-- A head line's text: at least one octet, no CR, no LF (bare CR and bare LF are refused).
+abbrev pub LineText : List ℕ → Type 0
+LineText l = Filled l × AllOf (λ x. not (eqb x CR || eqb x LF)) l
+
+abbrev pub AllLines : List (List ℕ) → Type 0
+AllLines [] = Unit
+AllLines (l ∷ ls) = LineText l × AllLines ls
+
+-- Each line followed by CRLF, then the empty line's CRLF, then `rest`.
+abbrev pub joined : List (List ℕ) → List ℕ → List ℕ
+joined [] rest = CR ∷ LF ∷ rest
+joined (l ∷ ls) rest = l ++ (CR ∷ LF ∷ joined ls rest)
+
+-- The input starts with the request line (no leading empty line), then the field lines, then the empty
+-- line; `rest` is everything after it.
+abbrev pub Head : List ℕ → List ℕ → List (List ℕ) → List ℕ → Type 0
+Head input request_line field_lines rest =
+  LineText request_line × AllLines field_lines × (input ≡ joined (request_line ∷ field_lines) rest)
+
+-- §A4 ---------------------------------------------------------------------------------------------------
+
+pub data Form : Type 0 where
+  origin : Form
+  -- compat only: `scheme "://" authority`, then the path.
+  absolute : List ℕ → List ℕ → Form
+
+-- A query parameter: its name, and its value if it has `=`.
+abbrev pub Param : Type 0
+Param = List ℕ × Option (List ℕ)
+
+pub record Target : Type 0 where
+  pub form : Form
+  -- Raw segments: `/a/b` is [a, b], `/` is one empty segment.
+  pub segments : List (List ℕ)
+  -- Raw parameters, after the `?` if there is one.
+  pub query : Option (List Param)
+
+abbrev pub form_text : Form → List ℕ
+form_text origin = []
+form_text (absolute scheme authority) = scheme ++ (58 ∷ 47 ∷ 47 ∷ authority)
+
+abbrev pub slashed : List (List ℕ) → List ℕ
+slashed [] = []
+slashed (s ∷ ss) = 47 ∷ (s ++ slashed ss)
+
+abbrev pub param_text : Param → List ℕ
+param_text (name, none) = name
+param_text (name, some value) = name ++ (61 ∷ value)
+
+abbrev pub more_params : List Param → List ℕ
+more_params [] = []
+more_params (q ∷ qs) = 38 ∷ (param_text q ++ more_params qs)
+
+abbrev pub query_text : Option (List Param) → List ℕ
+query_text none = []
+query_text (some []) = 63 ∷ []
+query_text (some (q ∷ qs)) = 63 ∷ (param_text q ++ more_params qs)
+
+abbrev pub target_text : Target → List ℕ
+target_text t = form_text t.form ++ (slashed t.segments ++ query_text t.query)
+
+abbrev pub is_slash_or_question : ℕ → Bool
+is_slash_or_question x = eqb x 47 || eqb x 63
+
+abbrev pub Segments : List (List ℕ) → Type 0
+Segments [] = Unit
+Segments (s ∷ ss) = AllOf (λ x. not (is_slash_or_question x)) s × Segments ss
+
+abbrev pub ParamOk : Param → Type 0
+ParamOk (name, none) = AllOf (λ x. not (eqb x 38 || eqb x 61)) name
+ParamOk (name, some value) = AllOf (λ x. not (eqb x 38 || eqb x 61)) name × AllOf (λ x. not (eqb x 38)) value
+
+abbrev pub Params : List Param → Type 0
+Params [] = Unit
+Params (q ∷ qs) = ParamOk q × Params qs
+
+abbrev pub QueryOk : Option (List Param) → Type 0
+QueryOk none = Unit
+QueryOk (some qs) = Filled' qs × Params qs
+  where
+    Filled' : List Param → Type 0
+    Filled' [] = ⊥
+    Filled' (_ ∷ _) = Unit
+
+-- A scheme is ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) (RFC 3986 §3.1); the authority ends at the
+-- path's `/`.
+abbrev pub FormOk : Bool → Form → Type 0
+FormOk compat origin = Unit
+FormOk compat (absolute scheme authority) =
+  (compat ≡ true) × Filled scheme × StartsIn is_alpha scheme
+  × AllOf (λ x. is_alpha x || is_digit x || eqb x 43 || eqb x 45 || eqb x 46) scheme
+  × Filled authority × AllOf (λ x. not (eqb x 47)) authority
+
+-- §A4.1–A4.5: the octets are allowed, there is a path (at least one segment), and the parts are delimited.
+abbrev pub TargetSyntax : Bool → Target → List ℕ → Type 0
+TargetSyntax compat t text =
+  (text ≡ target_text t) × AllOf is_target_char text × FormOk compat t.form
+  × Filled' t.segments × Segments t.segments × QueryOk t.query
+  where
+    Filled' : List (List ℕ) → Type 0
+    Filled' [] = ⊥
+    Filled' (_ ∷ _) = Unit
+
+-- §A3: `method SP request-target SP HTTP-version`, the version exactly `HTTP/1.1`.
+abbrev pub http11 : List ℕ
+http11 = 72 ∷ 84 ∷ 84 ∷ 80 ∷ 47 ∷ 49 ∷ 46 ∷ 49 ∷ []
+
+abbrev pub RequestLine : Bool → List ℕ → List ℕ → Target → Type 0
+RequestLine compat line method target =
+  (text : List ℕ) × Filled method × AllOf is_tchar method × TargetSyntax compat target text
+  × (line ≡ method ++ (SP ∷ (text ++ (SP ∷ http11))))
+
+-- §A5.1 ----------------------------------------------------------------------------------------------------
+
+-- A field value without OWS: empty, or it starts and ends with a visible octet.
+abbrev pub FieldValue : Bool → List ℕ → Type 0
+FieldValue compat v =
+  AllOf (λ x. is_field_vchar compat x || is_ws x) v
+  × StartsIn (is_field_vchar compat) v × StartsIn (is_field_vchar compat) (reverse v)
+
+-- `field-name ":" OWS field-value OWS`; the parse keeps the name as written and the value.
+abbrev pub FieldLine : Bool → List ℕ → List ℕ × List ℕ → Type 0
+FieldLine compat line (name, value) =
+  (ows1 ows2 : List ℕ) × Filled name × AllOf is_tchar name × AllOf is_ws ows1 × AllOf is_ws ows2
+  × FieldValue compat value × (line ≡ name ++ (58 ∷ (ows1 ++ (value ++ ows2))))
+
+abbrev pub FieldLines : Bool → List (List ℕ) → List (List ℕ × List ℕ) → Type 0
+FieldLines compat [] [] = Unit
+FieldLines compat [] (_ ∷ _) = ⊥
+FieldLines compat (_ ∷ _) [] = ⊥
+FieldLines compat (l ∷ ls) (f ∷ fs) = FieldLine compat l f × FieldLines compat ls fs
+
+-- §A5.5 ------------------------------------------------------------------------------------------------------
+
+pub data Framing : Type 0 where
+  no_body : Framing
+  length_of : ℕ → Framing
+  chunked : Framing
+  -- Framing that §A5.5 refuses: CL and TE, two of either, a bad CL or an unsupported TE.
+  refused : Framing
+
+abbrev pub content_length : List ℕ
+content_length = 99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ []
+abbrev pub transfer_encoding : List ℕ
+transfer_encoding =
+  116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 45 ∷ 101 ∷ 110 ∷ 99 ∷ 111 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ []
+abbrev pub chunked_word : List ℕ
+chunked_word = 99 ∷ 104 ∷ 117 ∷ 110 ∷ 107 ∷ 101 ∷ 100 ∷ []
+
+-- Byte strings equal (decidably).
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+-- The values of the fields with this (lowercase) name, in order.
+abbrev pub values_named : List ℕ → List (List ℕ × List ℕ) → List (List ℕ)
+values_named n [] = []
+values_named n ((name, value) ∷ fs) = elim (same (lowered name) n) [
+    true ↦ value ∷ values_named n fs
+  | false ↦ values_named n fs ]
+
+-- §A5.5: `1*19DIGIT`, no leading zero unless exactly `0`.
+abbrev pub cl_ok : List ℕ → Bool
+cl_ok [] = false
+cl_ok (x ∷ xs) = all_digits (x ∷ xs) && leb (length (x ∷ xs)) 19 && (not (eqb x 48) || same xs [])
+  where
+    all_digits : List ℕ → Bool
+    all_digits [] = true
+    all_digits (y ∷ ys) = is_digit y && all_digits ys
+
+abbrev pub framing_of : List (List ℕ) → List (List ℕ) → Framing
+framing_of [] [] = no_body
+framing_of (v ∷ []) [] = elim (cl_ok v) [ true ↦ length_of (dec_from 0 v) | false ↦ refused ]
+framing_of [] (v ∷ []) = elim (same (lowered v) chunked_word) [ true ↦ chunked | false ↦ refused ]
+framing_of _ _ = refused
+
+abbrev pub framing : List (List ℕ × List ℕ) → Framing
+framing fields = framing_of (values_named content_length fields) (values_named transfer_encoding fields)
+
+-- §A5.6 --------------------------------------------------------------------------------------------------------
+
+-- Compat chunk extensions: `*( ";" token [ "=" token ] )`, no whitespace. Strict allows none.
+-- The shape `*( ";" 1*tchar [ "=" 1*tchar ] )` (SPEC.md §A5.6), as a scan with a state: 0 at the start or after
+-- a whole extension, 1 right after ";", 2 in a name, 3 right after "=", 4 in a value.
+abbrev pub ext_wf : List ℕ → Bool
+ext_wf ext = go 0 ext
+  where
+    go : ℕ → List ℕ → Bool
+    go st [] = eqb st 0 || eqb st 2 || eqb st 4
+    go st (x ∷ xs) =
+      cond (eqb st 0) (eqb x 59 && go 1 xs)
+      (cond (eqb st 1 || eqb st 3) (is_tchar x && go (st + 1) xs)
+      (cond (eqb st 2) ((is_tchar x && go 2 xs) || (eqb x 59 && go 1 xs) || (eqb x 61 && go 3 xs))
+      ((is_tchar x && go 4 xs) || (eqb x 59 && go 1 xs))))
+
+abbrev pub ExtOk : Bool → List ℕ → Type 0
+ExtOk false ext = ext ≡ []
+ExtOk true ext = StartsIn (eqb 59) ext × AllOf (λ x. is_tchar x || eqb x 59 || eqb x 61) ext × (ext_wf ext ≡ true)
+
+
+-- A chunk: its size as written, its extensions, its data.
+abbrev pub Chunk : Type 0
+Chunk = List ℕ × List ℕ × List ℕ
+
+abbrev pub ChunkOk : Bool → Chunk → Type 0
+ChunkOk compat (size, ext, octets) =
+  Filled size × StartsIn (λ x. not (eqb x 48)) size × AllOf is_hexdig size × (leb (length size) 16 ≡ true)
+  × ExtOk compat ext × (hex_from 0 size ≡ length octets)
+
+abbrev pub chunks_text : List Chunk → List ℕ → List ℕ
+chunks_text [] last_ext = 48 ∷ (last_ext ++ (CR ∷ LF ∷ CR ∷ LF ∷ []))
+chunks_text ((size, ext, octets) ∷ cs) last_ext =
+  size ++ (ext ++ (CR ∷ LF ∷ (octets ++ (CR ∷ LF ∷ chunks_text cs last_ext))))
+
+abbrev pub chunks_data : List Chunk → List ℕ
+chunks_data [] = []
+chunks_data ((_, _, octets) ∷ cs) = octets ++ chunks_data cs
+
+abbrev pub AllChunks : Bool → List Chunk → Type 0
+AllChunks compat [] = Unit
+AllChunks compat (c ∷ cs) = ChunkOk compat c × AllChunks compat cs
+
+-- §A5.5, §A5.6: `rest` (all that follows the head) is exactly the body's octets; `body` is its content.
+abbrev pub Body : Bool → Framing → List ℕ → List ℕ → Type 0
+Body compat no_body rest body = (rest ≡ []) × (body ≡ [])
+Body compat (length_of n) rest body = (rest ≡ body) × (length body ≡ n)
+Body compat chunked rest body =
+  (cs : List Chunk) × (last_ext : List ℕ) × AllChunks compat cs × ExtOk compat last_ext
+  × (rest ≡ chunks_text cs last_ext) × (body ≡ chunks_data cs)
+Body compat refused rest body = ⊥
+
+-- The whole request ---------------------------------------------------------------------------------------------
+
+pub record Parse : Type 0 where
+  pub method : List ℕ
+  pub target : Target
+  -- Field names as written, and values without OWS, in order.
+  pub fields : List (List ℕ × List ℕ)
+  -- The decoded body.
+  pub body : List ℕ
+
+abbrev pub Syntax : Bool → List ℕ → Parse → Type 0
+Syntax compat input p =
+  (request_line : List ℕ) × (field_lines : List (List ℕ)) × (rest : List ℕ)
+  × Head input request_line field_lines rest
+  × RequestLine compat request_line p.method p.target
+  × FieldLines compat field_lines p.fields
+  × Body compat (framing p.fields) rest p.body

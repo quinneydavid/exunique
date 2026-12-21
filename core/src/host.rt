@@ -1,0 +1,388 @@
+//! Host values (SPEC.md §A5.3): reg-name, IPv4, bracketed IPv6, optional port.
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Host use CanonicalHost, IPv4, IPv6Text, Labels, Port, RegName, dotted, hex_text, last_of, looks_numeric };
+ghost { from Rattle.safereq_core.specs.Accepts use HostValue };
+ghost { from Rattle.safereq_core.specs.Grammar use lowered };
+
+use crate::chars::{is_alpha, is_digit, is_hexdig, lower};
+
+#[derive(Drop)]
+pub struct Host {
+    /// Lowercase host, then `:port` if one was given.
+    pub canonical: Vec<u8>,
+    /// Length of the host part of `canonical`, without the port.
+    pub host_len: usize,
+    pub has_port: bool,
+}
+
+/// Parses a Host field value (OWS already removed). `None` means `bad_host`.
+#[total]
+pub fn parse(v: &[u8]) -> Option<Host>
+    ensures {
+        elim result [
+            None ↦ (name : List ℕ) → (canon : List ℕ) → HostValue v.now name canon → ⊥
+          | Some h ↦ (h.host_len ≤ length h.canonical)
+                   × CanonicalHost h.canonical
+                   × HostValue v.now (take h.host_len h.canonical) h.canonical
+        ]
+    }
+{
+    if v.is_empty() {
+        return None;
+    }
+    let mut at = 0;
+    while at < v.len() {
+        if v[at] == b'@' {
+            return None;
+        }
+        at += 1;
+    }
+    let (host, rest): (Vec<u8>, &[u8]) = if v[0] == b'[' {
+        let mut close = 1;
+        while close < v.len() && v[close] != b']' {
+            close += 1;
+        }
+        if close == v.len() {
+            return None;
+        }
+        if !ipv6_is_canonical(&v[1..close]) {
+            return None;
+        }
+        (v[..close + 1].to_vec(), &v[close + 1..])
+    } else {
+        let mut colon = 0;
+        while colon < v.len() && v[colon] != b':' {
+            colon += 1;
+        }
+        let name = &v[..colon];
+        let ok = if ends_in_number(name) { ipv4_is_strict(name) } else { reg_name_is_valid(name) };
+        if !ok {
+            return None;
+        }
+        let mut lowered = Vec::with_capacity(name.len());
+        for &b in name {
+            lowered.push(lower(b));
+        }
+        (lowered, &v[colon..])
+    };
+    let host_len = host.len();
+    let mut canonical = host;
+    let has_port = !rest.is_empty();
+    if has_port {
+        if rest[0] != b':' || !port_is_valid(&rest[1..]) {
+            return None;
+        }
+        canonical.extend_from_slice(rest);
+    }
+    Some(Host { canonical, host_len, has_port })
+}
+
+/// 1–65535, no leading zeros.
+#[total]
+fn port_is_valid(p: &[u8]) -> bool
+    ensures { elim result [ false ↦ Port (58 ∷ p.now) → ⊥ | true ↦ Port (58 ∷ p.now) ] }
+{
+    if p.is_empty() || p.len() > 5 || p[0] == b'0' {
+        return false;
+    }
+    let mut n: u32 = 0;
+    let mut i = 0;
+    while i < p.len() {
+        let b = p[i];
+        if !is_digit(b) {
+            return false;
+        }
+        n = n * 10 + (b - b'0') as u32;
+        i += 1;
+    }
+    n >= 1 && n <= 65535
+}
+
+/// Whether the last label looks like a number (WHATWG URL's "ends in a number"): then the host
+/// must be a strict IPv4 address, so nothing can read it as an IPv4 address in another notation.
+#[total]
+fn ends_in_number(name: &[u8]) -> bool
+    ensures {
+        elim result [
+            false ↦ ((labels : List (List ℕ)) → Labels labels → lowered name.now ≡ dotted labels → looks_numeric (last_of labels) ≡ false)
+                  × (IPv4 (lowered name.now) → ⊥)
+          | true ↦ RegName (lowered name.now) → ⊥
+        ]
+    }
+{
+    let mut start = 0;
+    let mut i = 0;
+    while i < name.len() {
+        if name[i] == b'.' {
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let last = &name[start..];
+    if last.is_empty() {
+        return false;
+    }
+    let mut all_digits = true;
+    let mut k = 0;
+    while k < last.len() {
+        if !is_digit(last[k]) {
+            all_digits = false;
+            break;
+        }
+        k += 1;
+    }
+    if all_digits {
+        return true;
+    }
+    if last.len() >= 2 && last[0] == b'0' && (last[1] == b'x' || last[1] == b'X') {
+        let mut h = 2;
+        while h < last.len() {
+            if !is_hexdig(last[h]) {
+                return false;
+            }
+            h += 1;
+        }
+        return true;
+    }
+    false
+}
+
+/// Dotted decimal, four octets, 0–255, no leading zeros.
+#[total]
+fn ipv4_is_strict(name: &[u8]) -> bool
+    ensures { elim result [ false ↦ IPv4 name.now → ⊥ | true ↦ IPv4 name.now ] }
+{
+    let mut parts: usize = 0;
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    loop {
+        if i == name.len() || name[i] == b'.' {
+            let part = &name[start..i];
+            if part.is_empty() || part.len() > 3 {
+                return false;
+            }
+            if part.len() > 1 && part[0] == b'0' {
+                return false;
+            }
+            let mut n: u32 = 0;
+            let mut k = 0;
+            while k < part.len() {
+                let b = part[k];
+                if !is_digit(b) {
+                    return false;
+                }
+                n = n * 10 + (b - b'0') as u32;
+                k += 1;
+            }
+            if n > 255 {
+                return false;
+            }
+            if parts >= 4 {
+                return false;
+            }
+            parts += 1;
+            if i == name.len() {
+                break;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    parts == 4
+}
+
+/// LDH labels of 1–63 octets, no leading or trailing `-`, total ≤ 253, no trailing dot.
+#[total]
+fn reg_name_is_valid(name: &[u8]) -> bool
+    ensures {
+        elim result [
+            false ↦ RegName (lowered name.now) → ⊥
+          | true ↦ (labels : List (List ℕ)) × Labels labels × (lowered name.now ≡ dotted labels) × (length name.now ≤ 253)
+        ]
+    }
+{
+    if name.is_empty() || name.len() > 253 {
+        return false;
+    }
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    loop {
+        if i == name.len() || name[i] == b'.' {
+            let label = &name[start..i];
+            if label.is_empty() || label.len() > 63 {
+                return false;
+            }
+            if label[0] == b'-' || label[label.len() - 1] == b'-' {
+                return false;
+            }
+            let mut k = 0;
+            while k < label.len() {
+                let b = label[k];
+                if !(is_alpha(b) || is_digit(b) || b == b'-') {
+                    return false;
+                }
+                k += 1;
+            }
+            if i == name.len() {
+                break;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// RFC 5952 canonical text: lowercase, no leading zeros, the longest run (≥ 2) of zero groups
+/// compressed, the first one on a tie. Embedded IPv4 and zone ids are refused in v0.1.
+#[total]
+fn ipv6_is_canonical(text: &[u8]) -> bool
+    ensures { elim result [ false ↦ IPv6Text text.now → ⊥ | true ↦ IPv6Text text.now ] }
+{
+    match ipv6_groups(text) {
+        Some(groups) => ipv6_format(&groups).as_slice() == text,
+        None => false,
+    }
+}
+
+#[total]
+fn ipv6_groups(text: &[u8]) -> Option<[u16; 8]>
+    ensures { (h : IPv6Text text.now) → result ≡ Some h.0 }
+{
+    let mut groups = [0u16; 8];
+    let mut double: Option<usize> = None;
+    let mut n = 0;
+    let mut i = 0;
+    if text.len() >= 2 && text[0] == b':' && text[1] == b':' {
+        double = Some(0);
+        i = 2;
+        if i == text.len() {
+            return Some(groups);
+        }
+    } else if text.is_empty() || text[0] == b':' {
+        return None;
+    }
+    'outer: loop {
+        let start = i;
+        let mut value: u32 = 0;
+        'hex: while i < text.len() && is_hexdig(text[i]) {
+            if i - start >= 4 {
+                return None;
+            }
+            value = value * 16 + crate::chars::hex_value(text[i]) as u32;
+            i += 1;
+        }
+        if i == start || n >= 8 {
+            return None;
+        }
+        groups[n] = value as u16;
+        n += 1;
+        if i == text.len() {
+            break;
+        }
+        if text[i] != b':' {
+            return None;
+        }
+        i += 1;
+        if i < text.len() && text[i] == b':' {
+            if double.is_some() {
+                return None;
+            }
+            double = Some(n);
+            i += 1;
+            if i == text.len() {
+                break;
+            }
+        } else if i == text.len() {
+            return None;
+        }
+    }
+    match double {
+        None => {
+            if n == 8 { Some(groups) } else { None }
+        }
+        Some(at) => {
+            if n > 7 {
+                return None;
+            }
+            let mut out = [0u16; 8];
+            let tail = n - at;
+            let mut k = 0;
+            while k < at {
+                out[k] = groups[k];
+                k += 1;
+            }
+            let mut t = 0;
+            while t < tail {
+                out[8 - tail + t] = groups[at + t];
+                t += 1;
+            }
+            Some(out)
+        }
+    }
+}
+
+#[total]
+fn ipv6_format(groups: &[u16; 8]) -> Vec<u8>
+    ensures { (h : IPv6Text result) × (h.0 ≡ groups.now) }
+{
+    let (mut best_start, mut best_len) = (8usize, 0usize);
+    let mut i = 0;
+    while i < 8 {
+        if groups[i] == 0 {
+            let mut j = i + 1;
+            while j < 8 && groups[j] == 0 {
+                j += 1;
+            }
+            if j - i > best_len {
+                best_start = i;
+                best_len = j - i;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if best_len < 2 {
+        best_start = 8;
+        best_len = 0;
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < 8 {
+        if k == best_start {
+            out.push(b':');
+            out.push(b':');
+            k += best_len;
+            continue;
+        }
+        if !out.is_empty() && out[out.len() - 1] != b':' {
+            out.push(b':');
+        }
+        push_hex(&mut out, groups[k]);
+        k += 1;
+    }
+    out
+}
+
+#[total]
+fn push_hex(out: &mut Vec<u8>, v: u16)
+    ensures { out.new ≡ out.old ++ hex_text v }
+{
+    let digits = b"0123456789abcdef";
+    let mut started = false;
+    let mut shift: u32 = 12;
+    loop {
+        let nibble = ((v >> shift) & 0xF) as usize;
+        if nibble != 0 || started || shift == 0 {
+            out.push(digits[nibble]);
+            started = true;
+        }
+        if shift == 0 {
+            break;
+        }
+        shift -= 4;
+    }
+}

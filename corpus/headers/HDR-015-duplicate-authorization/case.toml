@@ -1,0 +1,8 @@
+id     = "HDR-015"
+title  = "Duplicate Authorization singleton header rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "duplicate_field"
+refs   = ["RFC 9110 §11.6.2", "SPEC §A5.4"]
+tags   = ["headers", "singleton", "auth"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nAuthorization: Bearer aaa\r\nAuthorization: Bearer bbb\r\n\r\n'

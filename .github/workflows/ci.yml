@@ -1,0 +1,51 @@
+# CI for every ShipOps project: secret scan, lint, tests on every PR; image built on PRs, pushed only from main/tags.
+# Runner: the org variable SHIPOPS_RUNNER (the ARC scale set label `shipops` once it exists), else GitHub-hosted.
+# Image builds go to the cluster's BuildKit and only run where the runner provides BUILDKIT_ADDR; push credentials live
+# in the runner's environment, never in this repo.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  ci:
+    runs-on: ${{ vars.SHIPOPS_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+      - name: Secret scan
+        run: |
+          if ! command -v gitleaks >/dev/null; then
+            v=8.30.1
+            curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+            export PATH=/tmp:$PATH
+          fi
+          gitleaks detect --source . --redact --no-banner --log-opts="--all"
+      - name: Lint
+        run: make lint
+      - name: Cache the Rattle download
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rattle-dl
+          key: rattle-dl-${{ hashFiles('tools/dev/fetch-rattle.sh') }}
+      - name: Rattle toolchain (prebuilt, pinned by SHA-256)
+        run: |
+          bash tools/dev/fetch-rattle.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build, prove and test
+        run: make test
+      - name: Build image (push only from main or a tag)
+        if: hashFiles('Dockerfile') != ''
+        env:
+          PUSH: ${{ github.event_name == 'push' && 'true' || 'false' }}
+        run: |
+          if [ -z "${BUILDKIT_ADDR:-}" ]; then echo "::notice::no BuildKit on this runner: image not built"; exit 0; fi
+          name="${REGISTRY}/${IMAGE_PROJECT}/${GITHUB_REPOSITORY#*/}"
+          ver=$(git describe --tags --always)
+          buildctl --addr "$BUILDKIT_ADDR" build --frontend dockerfile.v0 --local context=. --local dockerfile=. \
+            --output "type=image,name=${name}:${ver},${name}:latest,push=${PUSH}"

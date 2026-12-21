@@ -1,0 +1,8 @@
+id     = "PTH-012"
+title  = "Trailing slash on non-root path rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "trailing_slash"
+refs   = ["SPEC §A4.4", "SPEC §A8"]
+tags   = ["path", "bypass"]
+source = 'GET /admin/ HTTP/1.1\r\nHost: example.com\r\n\r\n'

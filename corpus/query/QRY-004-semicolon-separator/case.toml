@@ -1,0 +1,8 @@
+id     = "QRY-004"
+title  = "Semicolon query separator rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_target_char"
+refs   = ["SPEC §A4.2", "SPEC §A4.5"]
+tags   = ["query", "bypass"]
+source = 'GET /?a=1;b=2 HTTP/1.1\r\nHost: example.com\r\n\r\n'

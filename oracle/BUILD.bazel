@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "safereq",
+    deps = [
+        "//core:safereq_core",
+        "//tools/support:safereq_support",
+        "//tools/corpus/runner:corpus_runner",
+        "@rattle//library/std",
+    ],
+)

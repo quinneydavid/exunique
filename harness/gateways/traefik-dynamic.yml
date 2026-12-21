@@ -1,0 +1,17 @@
+# Minimal default Traefik dynamic configuration (Traefik 3.8.3).
+# Routes all requests matching PathPrefix(`/`) on entryPoint `web` to echo:8080
+# with no middlewares or header modifications.
+
+http:
+  routers:
+    all:
+      entryPoints:
+        - web
+      rule: "PathPrefix(`/`)"
+      service: echo
+
+  services:
+    echo:
+      loadBalancer:
+        servers:
+          - url: "http://echo:8080"

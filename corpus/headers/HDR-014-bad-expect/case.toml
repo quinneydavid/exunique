@@ -1,0 +1,8 @@
+id     = "HDR-014"
+title  = "Expect header other than 100-continue rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_expect"
+refs   = ["RFC 9110 §10.1.1", "SPEC §A5.7"]
+tags   = ["headers", "expect"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nExpect: 200-ok\r\n\r\n'

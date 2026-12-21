@@ -1,0 +1,169 @@
+-- Canonical path and query (SPEC.md §A4.3–A4.5), stated declaratively over the canonical text.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, Filled, Param, hex_digit, is_alpha, is_digit, is_hexdig, is_sub_delim, is_unreserved, slashed, within, more_params,
+  param_text
+
+-- RFC 3629 (§A4.3): the octets are a sequence of well-formed UTF-8 encodings; no overlong forms, no
+-- surrogates, nothing above U+10FFFF (Table 3-7 of Unicode, as RFC 3629 §4 gives it).
+abbrev pub cont : ℕ → Bool
+cont x = within 128 191 x
+
+-- Lead octet and the continuation octets that may follow it (Table 3-7). The ranges of lead octets do not
+-- overlap, so at most one of one/two/three/four holds for a given start.
+abbrev pub one : ℕ → Bool
+one a = ltb a 128
+
+abbrev pub two : ℕ → ℕ → Bool
+two a b = within 194 223 a && cont b
+
+-- E0: A0–BF, ED: 80–9F (no surrogates), other E1–EF: 80–BF.
+abbrev pub three : ℕ → ℕ → ℕ → Bool
+three a b c = within 224 239 a && cont c
+  && ((eqb a 224 && within 160 191 b) || (eqb a 237 && within 128 159 b) || (not (eqb a 224) && not (eqb a 237) && cont b))
+
+-- F0: 90–BF, F4: 80–8F (≤ U+10FFFF), F1–F3: 80–BF.
+abbrev pub four : ℕ → ℕ → ℕ → ℕ → Bool
+four a b c d = within 240 244 a && cont c && cont d
+  && ((eqb a 240 && within 144 191 b) || (eqb a 244 && within 128 143 b) || (not (eqb a 240) && not (eqb a 244) && cont b))
+
+abbrev pub utf8_ok : List ℕ → Bool
+utf8_ok [] = true
+utf8_ok (a ∷ []) = one a
+utf8_ok (a ∷ (b ∷ [])) = (one a && utf8_ok (b ∷ [])) || two a b
+utf8_ok (a ∷ (b ∷ (c ∷ []))) = (one a && utf8_ok (b ∷ (c ∷ []))) || (two a b && utf8_ok (c ∷ [])) || three a b c
+utf8_ok (a ∷ (b ∷ (c ∷ (d ∷ r)))) =
+  (one a && utf8_ok (b ∷ (c ∷ (d ∷ r)))) || (two a b && utf8_ok (c ∷ (d ∷ r))) || (three a b c && utf8_ok (d ∷ r))
+  || (four a b c d && utf8_ok r)
+
+abbrev pub Utf8 : List ℕ → Type 0
+Utf8 text = utf8_ok text ≡ true
+
+-- What a %-escape may stand for in canonical text (§A4.3): never a control, never an octet that is written
+-- as itself (ALPHA DIGIT - _ ~); in a path also never "/", "\" or ".".
+abbrev pub is_literal_normal : ℕ → Bool
+is_literal_normal o = is_alpha o || is_digit o || eqb o 45 || eqb o 95 || eqb o 126
+
+abbrev pub escape_ok : Bool → ℕ → Bool
+escape_ok in_path o = not (ltb o 32 || eqb o 127) && not (is_literal_normal o)
+  && (not in_path || not (eqb o 47 || eqb o 92 || eqb o 46))
+
+-- One item of canonical text: an octet written as itself, or "%" and two uppercase hex digits.
+pub data Item : Type 0 where
+  plain : ℕ → Item
+  escaped : ℕ → Item
+
+abbrev pub upper_hex : ℕ → ℕ
+upper_hex d = elim (ltb d 10) [ true ↦ 48 + d | false ↦ 55 + d ]
+
+abbrev pub item_text : Item → List ℕ
+item_text (plain c) = c ∷ []
+item_text (escaped o) = 37 ∷ (upper_hex (o / 16) ∷ (upper_hex (o % 16) ∷ []))
+
+abbrev pub items_text : List Item → List ℕ
+items_text [] = []
+items_text (it ∷ its) = item_text it ++ items_text its
+
+-- The octets the items stand for.
+abbrev pub items_value : List Item → List ℕ
+items_value [] = []
+items_value (plain c ∷ its) = c ∷ items_value its
+items_value (escaped o ∷ its) = o ∷ items_value its
+
+-- A plain octet is a target character that is not a delimiter of its part and not "%": in a path segment no
+-- "/" or "?"; in a query value no "&". An escape stands for an octet that escape_ok allows.
+abbrev pub ItemOk : Bool → (ℕ → Bool) → Item → Type 0
+ItemOk in_path plain_ok (plain c) = plain_ok c ≡ true
+ItemOk in_path plain_ok (escaped o) = (o < 256) × (escape_ok in_path o ≡ true)
+
+abbrev pub ItemsOk : Bool → (ℕ → Bool) → List Item → Type 0
+ItemsOk in_path plain_ok [] = Unit
+ItemsOk in_path plain_ok (it ∷ its) = ItemOk in_path plain_ok it × ItemsOk in_path plain_ok its
+
+-- Plain octets of a path segment (§A4.2 without "/", "?" and "%") and of a query value (without "&", "%").
+abbrev pub segment_plain : ℕ → Bool
+segment_plain c = is_unreserved c || is_sub_delim c || eqb c 58 || eqb c 64
+abbrev pub value_plain : ℕ → Bool
+value_plain c = (is_unreserved c || is_sub_delim c || eqb c 58 || eqb c 64 || eqb c 47 || eqb c 63) && not (eqb c 38)
+
+-- Strict mode (§A4.3): no decoded "%" followed by two decoded hex digits, however each was written.
+abbrev pub no_double : List ℕ → Bool
+no_double [] = true
+no_double (x ∷ []) = true
+no_double (x ∷ (y ∷ [])) = true
+no_double (x ∷ (y ∷ (z ∷ r))) = not (eqb x 37 && is_hexdig y && is_hexdig z) && no_double (y ∷ (z ∷ r))
+
+-- A segment or value as items: allowed items, UTF-8 once decoded, and in strict mode no double encoding.
+abbrev pub ItemsCanonical : Bool → Bool → (ℕ → Bool) → List Item → Type 0
+ItemsCanonical compat in_path plain_ok its =
+  ItemsOk in_path plain_ok its × Utf8 (items_value its) × ((compat ≡ true) ⊎ (no_double (items_value its) ≡ true))
+
+abbrev pub CanonicalText : Bool → Bool → (ℕ → Bool) → List ℕ → Type 0
+CanonicalText compat in_path plain_ok text =
+  (its : List Item) × ItemsCanonical compat in_path plain_ok its × (text ≡ items_text its)
+
+-- A segment: non-empty, canonical, and not "." or ".." once decoded (the items are unique: a plain octet is
+-- never "%", an escape always starts with it).
+abbrev pub NotDot : List ℕ → Type 0
+NotDot v = (v ≢ 46 ∷ []) × (v ≢ 46 ∷ (46 ∷ []))
+
+abbrev pub Segment : Bool → List ℕ → Type 0
+Segment compat seg = Filled seg
+  × ((its : List Item) × ItemsCanonical compat true segment_plain its × (seg ≡ items_text its) × NotDot (items_value its))
+
+abbrev pub SegmentsOk : Bool → List (List ℕ) → Type 0
+SegmentsOk compat [] = Unit
+SegmentsOk compat (s ∷ ss) = Segment compat s × SegmentsOk compat ss
+
+-- §A4.4: "/" alone, or non-empty segments that are canonical and not dot segments; in compat mode a trailing
+-- "/" may follow.
+abbrev pub CanonicalPath : Bool → List ℕ → Type 0
+CanonicalPath compat p =
+  (p ≡ 47 ∷ [])
+  ⊎ ((segs : List (List ℕ)) × Filled' segs × SegmentsOk compat segs
+     × ((p ≡ slashed segs) ⊎ ((compat ≡ true) × (p ≡ slashed segs ++ (47 ∷ [])))))
+  where
+    Filled' : List (List ℕ) → Type 0
+    Filled' [] = ⊥
+    Filled' (_ ∷ _) = Unit
+
+-- §A4.5: parameters with names of unreserved octets and canonical values; in strict mode no name twice.
+abbrev pub ParamOk : Bool → Param → Type 0
+ParamOk compat (name, none) = Filled name × AllOf is_unreserved name
+ParamOk compat (name, some value) = Filled name × AllOf is_unreserved name × CanonicalText compat false value_plain value
+
+abbrev pub ParamsOk : Bool → List Param → Type 0
+ParamsOk compat [] = Unit
+ParamsOk compat (q ∷ qs) = ParamOk compat q × ParamsOk compat qs
+
+abbrev pub names : List Param → List (List ℕ)
+names [] = []
+names ((n, _) ∷ qs) = n ∷ names qs
+
+abbrev pub Distinct : List (List ℕ) → Type 0
+Distinct [] = Unit
+Distinct (n ∷ ns) = NotIn n ns × Distinct ns
+  where
+    NotIn : List ℕ → List (List ℕ) → Type 0
+    NotIn n [] = Unit
+    NotIn n (m ∷ ms) = (n ≢ m) × NotIn n ms
+
+-- The raw query as the view holds it (after the "?").
+abbrev pub CanonicalQuery : Bool → List ℕ → Type 0
+CanonicalQuery compat q =
+  (ps : List Param) × Filled'' ps × ParamsOk compat ps × ((compat ≡ true) ⊎ Distinct (names ps))
+  × (q ≡ joined ps)
+  where
+    Filled'' : List Param → Type 0
+    Filled'' [] = ⊥
+    Filled'' (_ ∷ _) = Unit
+    joined : List Param → List ℕ
+    joined [] = []
+    joined (p ∷ ps) = param_text p ++ more_params ps

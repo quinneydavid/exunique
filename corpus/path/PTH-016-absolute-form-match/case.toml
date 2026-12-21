@@ -1,0 +1,8 @@
+id     = "PTH-016"
+title  = "Absolute-form target rejected in strict mode even when authority matches Host"
+mode   = ["strict"]
+expect = "reject"
+reason = "absolute_form"
+refs   = ["RFC 9112 §3.2.2", "SPEC §A4.1", "SPEC §A8"]
+tags   = ["path", "target"]
+source = 'GET http://example.com/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

@@ -1,0 +1,8 @@
+id               = "PTH-019C"
+title            = "Double encoding with escaped hex digits preserved as %25 in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["SPEC §A4.3", "SPEC §B3 T5"]
+tags             = ["path", "encoding", "compat"]
+source           = 'GET /%25%41B HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /%25AB HTTP/1.1\r\nhost: example.com\r\n\r\n'

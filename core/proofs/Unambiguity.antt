@@ -1,0 +1,404 @@
+-- Theorem T2 (SPEC.md §B4): an input has at most one parse. Each part of the grammar splits its octets
+-- in one way only; the theorem at the end puts the parts together.
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc, append_cancel_right, head-eq_of_cons-eq, tail-eq_of_cons-eq, nil≢cons, reverse, reverse-append, reverse-cons, reverse-reverse
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllLines, AllOf, Body, CR, Chunk, ExtOk, FieldLine, FieldLines, FieldValue,
+  Form, FormOk, Framing, Head, LF, Param, ParamOk, Params, Parse, QueryOk,
+  RequestLine, SP, Segments, StartsIn, Syntax, Target, TargetSyntax, absolute, chunked, chunks_data,
+  chunks_text, form_text, framing, hex_from, http11, is_alpha, is_digit, is_field_vchar, is_hexdig,
+  is_slash_or_question, is_tchar, is_ws, joined, length_of, more_params, no_body, origin,
+  param_text, query_text, refused, slashed
+
+-- The core step: `a` has no octet of the class `r`, and what follows it is empty or starts with one, so
+-- `a` is the longest prefix outside `r`.
+pub stop-unique : (q r : ℕ → Bool) → ((x : ℕ) → q x ≡ true → r x ≡ true → ⊥)
+  → (a b u v : List ℕ) → AllOf q a → AllOf q b → StartsIn r u → StartsIn r v
+  → a ++ u ≡ b ++ v → (a ≡ b) × (u ≡ v)
+stop-unique q r apart [] [] u v qa qb ru rv e = (refl, e)
+stop-unique q r apart [] (y ∷ ys) [] v qa qb ru rv e = absurd (nil≢cons e)
+stop-unique q r apart [] (y ∷ ys) (x ∷ xs) v qa qb ru rv e =
+  absurd (apart x (ap q (head-eq_of_cons-eq e) ∙ qb.0) ru)
+stop-unique q r apart (x ∷ xs) [] u [] qa qb ru rv e = absurd (nil≢cons (sym e))
+stop-unique q r apart (x ∷ xs) [] u (y ∷ ys) qa qb ru rv e =
+  absurd (apart x qa.0 (ap r (head-eq_of_cons-eq e) ∙ rv))
+stop-unique q r apart (x ∷ xs) (y ∷ ys) u v qa qb ru rv e =
+  let rest = stop-unique q r apart xs ys u v qa.1 qb.1 ru rv (tail-eq_of_cons-eq e) in
+  (λ i. head-eq_of_cons-eq e i ∷ rest.0 i, rest.1)
+
+line-char-ne-cr : (x : ℕ) → not (eqb x CR || eqb x LF) ≡ true → eqb x CR ≡ true → ⊥
+line-char-ne-cr x h1 h2 = grind_qf
+
+joined-unique : (ls1 ls2 : List (List ℕ)) (r1 r2 : List ℕ)
+  → AllLines ls1 → AllLines ls2
+  → joined ls1 r1 ≡ joined ls2 r2 → (ls1 ≡ ls2) × (r1 ≡ r2)
+joined-unique [] [] r1 r2 a1 a2 e = (refl, tail-eq_of_cons-eq (tail-eq_of_cons-eq e))
+joined-unique [] ([] ∷ ls2) r1 r2 a1 a2 e = absurd a2.0.0
+joined-unique [] ((y ∷ ys) ∷ ls2) r1 r2 a1 a2 e =
+  absurd (line-char-ne-cr y a2.0.1.0 (ap (λ z. eqb z CR) (sym (head-eq_of_cons-eq e))))
+joined-unique ([] ∷ ls1) [] r1 r2 a1 a2 e = absurd a1.0.0
+joined-unique ((x ∷ xs) ∷ ls1) [] r1 r2 a1 a2 e =
+  absurd (line-char-ne-cr x a1.0.1.0 (ap (λ z. eqb z CR) (head-eq_of_cons-eq e)))
+joined-unique (l1 ∷ ls1) (l2 ∷ ls2) r1 r2 a1 a2 e =
+  let sp = stop-unique (λ x. not (eqb x CR || eqb x LF)) (λ x. eqb x CR) line-char-ne-cr
+             l1 l2 (CR ∷ LF ∷ joined ls1 r1) (CR ∷ LF ∷ joined ls2 r2) a1.0.1 a2.0.1 refl refl e in
+  let rest = joined-unique ls1 ls2 r1 r2 a1.1 a2.1 (tail-eq_of_cons-eq (tail-eq_of_cons-eq sp.1)) in
+  (λ i. sp.0 i ∷ rest.0 i, rest.1)
+
+-- §A2: one request line, one list of field lines, one end of the head.
+pub head-unique : (input rl1 rl2 : List ℕ) (f1 f2 : List (List ℕ)) (r1 r2 : List ℕ)
+  → Head input rl1 f1 r1 → Head input rl2 f2 r2 → (rl1 ≡ rl2) × (f1 ≡ f2) × (r1 ≡ r2)
+head-unique input rl1 rl2 f1 f2 r1 r2 h1 h2 =
+  let res = joined-unique (rl1 ∷ f1) (rl2 ∷ f2) r1 r2 (h1.0, h1.1) (h2.0, h2.1) (sym h1.2 ∙ h2.2) in
+  (head-eq_of_cons-eq res.0, tail-eq_of_cons-eq res.0, res.1)
+
+AllOf-mono : (p q : ℕ → Bool) → ((x : ℕ) → p x ≡ true → q x ≡ true)
+  → (xs : List ℕ) → AllOf p xs → AllOf q xs
+AllOf-mono p q f [] h = tt
+AllOf-mono p q f (x ∷ xs) h = (f x h.0, AllOf-mono p q f xs h.1)
+
+AllOf-append : (p : ℕ → Bool) (a b : List ℕ) → AllOf p a → AllOf p b → AllOf p (a ++ b)
+AllOf-append p [] b ha hb = hb
+AllOf-append p (x ∷ xs) b ha hb = (ha.0, AllOf-append p xs b ha.1 hb)
+
+not-eqb-apart : (k x : ℕ) → not (eqb x k) ≡ true → eqb x k ≡ true → ⊥
+not-eqb-apart k x h1 h2 = grind_qf
+
+alpha-ne-47 : (x : ℕ) → is_alpha x ≡ true → x ≡ 47 → ⊥
+alpha-ne-47 x h1 h2 = grind
+
+scheme-char-ne-58 : (x : ℕ)
+  → (is_alpha x || is_digit x || eqb x 43 || eqb x 45 || eqb x 46) ≡ true → eqb x 58 ≡ true → ⊥
+scheme-char-ne-58 x h1 h2 = grind
+
+form-unique : (compat : Bool) (f1 f2 : Form) (u v : List ℕ)
+  → FormOk compat f1 → FormOk compat f2
+  → form_text f1 ++ (47 ∷ u) ≡ form_text f2 ++ (47 ∷ v)
+  → (f1 ≡ f2) × (47 ∷ u ≡ 47 ∷ v)
+form-unique compat origin origin u v fo1 fo2 e = (refl, e)
+form-unique compat origin (absolute [] au2) u v fo1 fo2 e = absurd fo2.1
+form-unique compat origin (absolute (y ∷ ys) au2) u v fo1 fo2 e =
+  absurd (alpha-ne-47 y fo2.2 (sym (head-eq_of_cons-eq e)))
+form-unique compat (absolute [] au1) origin u v fo1 fo2 e = absurd fo1.1
+form-unique compat (absolute (x ∷ xs) au1) origin u v fo1 fo2 e =
+  absurd (alpha-ne-47 x fo1.2 (head-eq_of_cons-eq e))
+form-unique compat (absolute sc1 au1) (absolute sc2 au2) u v fo1 fo2 e =
+  let e1 = sym (append_assoc sc1 (58 ∷ 47 ∷ 47 ∷ au1) (47 ∷ u))
+         ∙ e ∙ append_assoc sc2 (58 ∷ 47 ∷ 47 ∷ au2) (47 ∷ v) in
+  let sp1 = stop-unique (λ x. is_alpha x || is_digit x || eqb x 43 || eqb x 45 || eqb x 46)
+              (λ x. eqb x 58) scheme-char-ne-58
+              sc1 sc2 (58 ∷ 47 ∷ 47 ∷ (au1 ++ (47 ∷ u))) (58 ∷ 47 ∷ 47 ∷ (au2 ++ (47 ∷ v)))
+              fo1.3 fo2.3 refl refl e1 in
+  let e2 = tail-eq_of_cons-eq (tail-eq_of_cons-eq (tail-eq_of_cons-eq sp1.1)) in
+  let sp2 = stop-unique (λ x. not (eqb x 47)) (λ x. eqb x 47) (not-eqb-apart 47)
+              au1 au2 (47 ∷ u) (47 ∷ v) fo1.5 fo2.5 refl refl e2 in
+  (λ i. absolute (sp1.0 i) (sp2.0 i), sp2.1)
+
+not-soq-apart : (x : ℕ) → not (is_slash_or_question x) ≡ true → is_slash_or_question x ≡ true → ⊥
+not-soq-apart x h1 h2 = grind_qf
+
+starts-slashed : (ss : List (List ℕ)) (u : List ℕ)
+  → StartsIn (λ x. eqb x 63) u → StartsIn is_slash_or_question (slashed ss ++ u)
+starts-slashed [] [] ru = tt
+starts-slashed [] (x ∷ xs) ru = grind_qf
+starts-slashed (s ∷ ss) u ru = refl
+
+eqb63-ne-47 : (x : ℕ) → eqb x 63 ≡ true → x ≡ 47 → ⊥
+eqb63-ne-47 x h1 h2 = grind
+
+slashed-unique : (seg1 seg2 : List (List ℕ)) (u v : List ℕ)
+  → Segments seg1 → Segments seg2
+  → StartsIn (λ x. eqb x 63) u → StartsIn (λ x. eqb x 63) v
+  → slashed seg1 ++ u ≡ slashed seg2 ++ v
+  → (seg1 ≡ seg2) × (u ≡ v)
+slashed-unique [] [] u v ok1 ok2 ru rv e = (refl, e)
+slashed-unique [] (s2 ∷ ss2) [] v ok1 ok2 ru rv e = absurd (nil≢cons e)
+slashed-unique [] (s2 ∷ ss2) (x ∷ xs) v ok1 ok2 ru rv e =
+  absurd (eqb63-ne-47 x ru (head-eq_of_cons-eq e))
+slashed-unique (s1 ∷ ss1) [] u [] ok1 ok2 ru rv e = absurd (nil≢cons (sym e))
+slashed-unique (s1 ∷ ss1) [] u (y ∷ ys) ok1 ok2 ru rv e =
+  absurd (eqb63-ne-47 y rv (sym (head-eq_of_cons-eq e)))
+slashed-unique (s1 ∷ ss1) (s2 ∷ ss2) u v ok1 ok2 ru rv e =
+  let e1 = sym (append_assoc s1 (slashed ss1) u)
+         ∙ tail-eq_of_cons-eq e ∙ append_assoc s2 (slashed ss2) v in
+  let sp = stop-unique (λ x. not (is_slash_or_question x)) is_slash_or_question not-soq-apart
+             s1 s2 (slashed ss1 ++ u) (slashed ss2 ++ v)
+             ok1.0 ok2.0 (starts-slashed ss1 u ru) (starts-slashed ss2 v rv) e1 in
+  let rest = slashed-unique ss1 ss2 u v ok1.1 ok2.1 ru rv sp.1 in
+  (λ i. sp.0 i ∷ rest.0 i, rest.1)
+
+starts-query : (q : Option (List Param)) → StartsIn (λ x. eqb x 63) (query_text q)
+starts-query none = tt
+starts-query (some []) = refl
+starts-query (some (_ ∷ _)) = refl
+
+not-amp-eq-implies-not-amp : (x : ℕ) → not (eqb x 38 || eqb x 61) ≡ true → not (eqb x 38) ≡ true
+not-amp-eq-implies-not-amp x h = grind_qf
+
+not-amp-eq-apart-61 : (x : ℕ) → not (eqb x 38 || eqb x 61) ≡ true → eqb x 61 ≡ true → ⊥
+not-amp-eq-apart-61 x h1 h2 = grind_qf
+
+param-text-no-amp : (p : Param) → ParamOk p → AllOf (λ x. not (eqb x 38)) (param_text p)
+param-text-no-amp (n, none) ok =
+  AllOf-mono (λ x. not (eqb x 38 || eqb x 61)) (λ x. not (eqb x 38)) not-amp-eq-implies-not-amp n ok
+param-text-no-amp (n, some v) ok =
+  AllOf-append (λ x. not (eqb x 38)) n (61 ∷ v)
+    (AllOf-mono (λ x. not (eqb x 38 || eqb x 61)) (λ x. not (eqb x 38)) not-amp-eq-implies-not-amp n ok.0)
+    (refl, ok.1)
+
+starts-more-params : (ps : List Param) → StartsIn (λ x. eqb x 38) (more_params ps)
+starts-more-params [] = tt
+starts-more-params (_ ∷ _) = refl
+
+param-unique : (p1 p2 : Param) → ParamOk p1 → ParamOk p2 → param_text p1 ≡ param_text p2 → p1 ≡ p2
+param-unique (n1, none) (n2, none) ok1 ok2 e = λ i. (e i, none)
+param-unique (n1, none) (n2, some v2) ok1 ok2 e =
+  let sp = stop-unique (λ x. not (eqb x 38 || eqb x 61)) (λ x. eqb x 61) not-amp-eq-apart-61
+             n1 n2 [] (61 ∷ v2) ok1 ok2.0 tt refl (append-nil n1 ∙ e) in
+  absurd (nil≢cons sp.1)
+param-unique (n1, some v1) (n2, none) ok1 ok2 e =
+  let sp = stop-unique (λ x. not (eqb x 38 || eqb x 61)) (λ x. eqb x 61) not-amp-eq-apart-61
+             n1 n2 (61 ∷ v1) [] ok1.0 ok2 refl tt (e ∙ sym (append-nil n2)) in
+  absurd (nil≢cons (sym sp.1))
+param-unique (n1, some v1) (n2, some v2) ok1 ok2 e =
+  let sp = stop-unique (λ x. not (eqb x 38 || eqb x 61)) (λ x. eqb x 61) not-amp-eq-apart-61
+             n1 n2 (61 ∷ v1) (61 ∷ v2) ok1.0 ok2.0 refl refl e in
+  λ i. (sp.0 i, some (tail-eq_of_cons-eq sp.1 i))
+
+more-params-unique : (ps1 ps2 : List Param) → Params ps1 → Params ps2
+  → more_params ps1 ≡ more_params ps2 → ps1 ≡ ps2
+more-params-unique [] [] ok1 ok2 e = refl
+more-params-unique [] (_ ∷ _) ok1 ok2 e = absurd (nil≢cons e)
+more-params-unique (_ ∷ _) [] ok1 ok2 e = absurd (nil≢cons (sym e))
+more-params-unique (p1 ∷ ps1) (p2 ∷ ps2) ok1 ok2 e =
+  let sp = stop-unique (λ x. not (eqb x 38)) (λ x. eqb x 38) (not-eqb-apart 38)
+             (param_text p1) (param_text p2) (more_params ps1) (more_params ps2)
+             (param-text-no-amp p1 ok1.0) (param-text-no-amp p2 ok2.0)
+             (starts-more-params ps1) (starts-more-params ps2) (tail-eq_of_cons-eq e) in
+  λ i. param-unique p1 p2 ok1.0 ok2.0 sp.0 i ∷ more-params-unique ps1 ps2 ok1.1 ok2.1 sp.1 i
+
+query-unique : (q1 q2 : Option (List Param)) → QueryOk q1 → QueryOk q2
+  → query_text q1 ≡ query_text q2 → q1 ≡ q2
+query-unique none none ok1 ok2 e = refl
+query-unique none (some []) ok1 ok2 e = absurd (nil≢cons e)
+query-unique none (some (_ ∷ _)) ok1 ok2 e = absurd (nil≢cons e)
+query-unique (some []) none ok1 ok2 e = absurd (nil≢cons (sym e))
+query-unique (some (_ ∷ _)) none ok1 ok2 e = absurd (nil≢cons (sym e))
+query-unique (some []) (some _) ok1 ok2 e = absurd ok1.0
+query-unique (some (_ ∷ _)) (some []) ok1 ok2 e = absurd ok2.0
+query-unique (some (p1 ∷ ps1)) (some (p2 ∷ ps2)) ok1 ok2 e =
+  let sp = stop-unique (λ x. not (eqb x 38)) (λ x. eqb x 38) (not-eqb-apart 38)
+             (param_text p1) (param_text p2) (more_params ps1) (more_params ps2)
+             (param-text-no-amp p1 ok1.1.0) (param-text-no-amp p2 ok2.1.0)
+             (starts-more-params ps1) (starts-more-params ps2) (tail-eq_of_cons-eq e) in
+  λ i. some (param-unique p1 p2 ok1.1.0 ok2.1.0 sp.0 i ∷ more-params-unique ps1 ps2 ok1.1.1 ok2.1.1 sp.1 i)
+
+target-parts-unique : (compat : Bool) (f1 f2 : Form) (seg1 seg2 : List (List ℕ)) (q1 q2 : Option (List Param))
+  → FormOk compat f1 → FormOk compat f2
+  → Segments seg1 → Segments seg2
+  → QueryOk q1 → QueryOk q2
+  → form_text f1 ++ (slashed seg1 ++ query_text q1) ≡ form_text f2 ++ (slashed seg2 ++ query_text q2)
+  → (a1 : List ℕ) (as1 : List (List ℕ)) (a2 : List ℕ) (as2 : List (List ℕ))
+  → seg1 ≡ a1 ∷ as1 → seg2 ≡ a2 ∷ as2
+  → (f1 ≡ f2) × (seg1 ≡ seg2) × (q1 ≡ q2)
+target-parts-unique compat f1 f2 [] seg2 q1 q2 fo1 fo2 sg1 sg2 qo1 qo2 e a1 as1 a2 as2 es1 es2 =
+  absurd (nil≢cons es1)
+target-parts-unique compat f1 f2 (s1 ∷ ss1) [] q1 q2 fo1 fo2 sg1 sg2 qo1 qo2 e a1 as1 a2 as2 es1 es2 =
+  absurd (nil≢cons es2)
+target-parts-unique compat f1 f2 (s1 ∷ ss1) (s2 ∷ ss2) q1 q2 fo1 fo2 sg1 sg2 qo1 qo2 e a1 as1 a2 as2 es1 es2 =
+  let ef = form-unique compat f1 f2 ((s1 ++ slashed ss1) ++ query_text q1) ((s2 ++ slashed ss2) ++ query_text q2)
+             fo1 fo2 e in
+  let es = slashed-unique (s1 ∷ ss1) (s2 ∷ ss2) (query_text q1) (query_text q2)
+             sg1 sg2 (starts-query q1) (starts-query q2) ef.1 in
+  let eq = query-unique q1 q2 qo1 qo2 es.1 in
+  (ef.0, es.0, eq)
+
+-- §A4: the target's text splits into one form, one list of segments and one query.
+pub target-unique : (compat : Bool) (text : List ℕ) (t1 t2 : Target)
+  → TargetSyntax compat t1 text → TargetSyntax compat t2 text → t1 ≡ t2
+target-unique compat text t1 t2 s1 s2 = go t1.segments t2.segments s1.3 s2.3 refl refl
+  where
+    go : (seg1 seg2 : List (List ℕ))
+      → (elim seg1 [ [] ↦ ⊥ | _ ∷ _ ↦ Unit ]) → (elim seg2 [ [] ↦ ⊥ | _ ∷ _ ↦ Unit ])
+      → t1.segments ≡ seg1 → t2.segments ≡ seg2 → t1 ≡ t2
+    go [] seg2 f1 f2 e1 e2 = absurd f1
+    go (a1 ∷ as1) [] f1 f2 e1 e2 = absurd f2
+    go (a1 ∷ as1) (a2 ∷ as2) f1 f2 e1 e2 =
+      let res = target-parts-unique compat t1.form t2.form t1.segments t2.segments t1.query t2.query
+                  s1.2 s2.2 s1.4 s2.4 s1.5 s2.5 (sym s1.0 ∙ s2.0) a1 as1 a2 as2 e1 e2 in
+      λ i. record { form = res.0 i; segments = res.1 i; query = res.2 i }
+
+tchar-ne-sp : (x : ℕ) → is_tchar x ≡ true → eqb x SP ≡ true → ⊥
+tchar-ne-sp x h1 h2 = grind
+
+-- §A3: one method and one target.
+pub request-line-unique : (compat : Bool) (line m1 m2 : List ℕ) (t1 t2 : Target)
+  → RequestLine compat line m1 t1 → RequestLine compat line m2 t2 → (m1 ≡ m2) × (t1 ≡ t2)
+request-line-unique compat line m1 m2 t1 t2 s1 s2 =
+  let sp = stop-unique is_tchar (λ x. eqb x SP) tchar-ne-sp
+             m1 m2 (SP ∷ (s1.0 ++ (SP ∷ http11))) (SP ∷ (s2.0 ++ (SP ∷ http11)))
+             s1.2 s2.2 refl refl (sym s1.4 ∙ s2.4) in
+  let etext = append_cancel_right s1.0 s2.0 (SP ∷ http11) (tail-eq_of_cons-eq sp.1) in
+  let et = target-unique compat s1.0 t1 t2 s1.3 (subst (TargetSyntax compat t2) (sym etext) s2.3) in
+  (sp.0, et)
+
+AllOf-append-right : (p : ℕ → Bool) (a b : List ℕ) → AllOf p (a ++ b) → AllOf p b
+AllOf-append-right p [] b h = h
+AllOf-append-right p (x ∷ xs) b h = AllOf-append-right p xs b h.1
+
+AllOf-reverse : (p : ℕ → Bool) (a : List ℕ) → AllOf p a → AllOf p (reverse a)
+AllOf-reverse p [] h = tt
+AllOf-reverse p (x ∷ xs) h =
+  subst (AllOf p) (sym (reverse-cons x xs))
+    (AllOf-append p (reverse xs) (x ∷ []) (AllOf-reverse p xs h.1) (h.0, tt))
+
+tchar-ne-58 : (x : ℕ) → is_tchar x ≡ true → eqb x 58 ≡ true → ⊥
+tchar-ne-58 x h1 h2 = grind
+
+ws-ne-vchar : (compat : Bool) (x : ℕ) → is_ws x ≡ true → is_field_vchar compat x ≡ true → ⊥
+ws-ne-vchar compat x h1 h2 = grind
+
+trim-ows-unique : (compat : Bool) (a1 a2 v1 v2 b1 b2 : List ℕ)
+  → AllOf is_ws a1 → AllOf is_ws a2 → AllOf is_ws b1 → AllOf is_ws b2
+  → FieldValue compat v1 → FieldValue compat v2
+  → a1 ++ (v1 ++ b1) ≡ a2 ++ (v2 ++ b2)
+  → v1 ≡ v2
+trim-ows-unique compat a1 a2 [] [] b1 b2 ha1 ha2 hb1 hb2 fv1 fv2 e = refl
+trim-ows-unique compat a1 a2 [] (y ∷ ys) b1 b2 ha1 ha2 hb1 hb2 fv1 fv2 e =
+  let all1 = AllOf-append is_ws a1 b1 ha1 hb1 in
+  let all2 = subst (AllOf is_ws) e all1 in
+  let all_y = AllOf-append-right is_ws a2 (y ∷ (ys ++ b2)) all2 in
+  absurd (ws-ne-vchar compat y all_y.0 fv2.1)
+trim-ows-unique compat a1 a2 (x ∷ xs) [] b1 b2 ha1 ha2 hb1 hb2 fv1 fv2 e =
+  let all2 = AllOf-append is_ws a2 b2 ha2 hb2 in
+  let all1 = subst (AllOf is_ws) (sym e) all2 in
+  let all_x = AllOf-append-right is_ws a1 (x ∷ (xs ++ b1)) all1 in
+  absurd (ws-ne-vchar compat x all_x.0 fv1.1)
+trim-ows-unique compat a1 a2 (x ∷ xs) (y ∷ ys) b1 b2 ha1 ha2 hb1 hb2 fv1 fv2 e =
+  let sp1 = stop-unique is_ws (is_field_vchar compat) (ws-ne-vchar compat)
+              a1 a2 ((x ∷ xs) ++ b1) ((y ∷ ys) ++ b2) ha1 ha2 fv1.1 fv2.1 e in
+  let er = sym (reverse-append (x ∷ xs) b1) ∙ ap reverse sp1.1 ∙ reverse-append (y ∷ ys) b2 in
+  let sp2 = stop-unique is_ws (is_field_vchar compat) (ws-ne-vchar compat)
+              (reverse b1) (reverse b2) (reverse (x ∷ xs)) (reverse (y ∷ ys))
+              (AllOf-reverse is_ws b1 hb1) (AllOf-reverse is_ws b2 hb2)
+              fv1.2 fv2.2 er in
+  sym (reverse-reverse (x ∷ xs)) ∙ ap reverse sp2.1 ∙ reverse-reverse (y ∷ ys)
+
+-- §A5.1: one name and one value (OWS on either side is not part of the value).
+pub field-line-unique : (compat : Bool) (line : List ℕ) (f1 f2 : List ℕ × List ℕ)
+  → FieldLine compat line f1 → FieldLine compat line f2 → f1 ≡ f2
+field-line-unique compat line (n1, v1) (n2, v2) s1 s2 =
+  let sp = stop-unique is_tchar (λ x. eqb x 58) tchar-ne-58
+             n1 n2 (58 ∷ (s1.0 ++ (v1 ++ s1.1))) (58 ∷ (s2.0 ++ (v2 ++ s2.1)))
+             s1.3 s2.3 refl refl (sym s1.7 ∙ s2.7) in
+  let ev = trim-ows-unique compat s1.0 s2.0 v1 v2 s1.1 s2.1
+             s1.4 s2.4 s1.5 s2.5 s1.6 s2.6 (tail-eq_of_cons-eq sp.1) in
+  λ i. (sp.0 i, ev i)
+
+pub field-lines-unique : (compat : Bool) (lines : List (List ℕ)) (fs1 fs2 : List (List ℕ × List ℕ))
+  → FieldLines compat lines fs1 → FieldLines compat lines fs2 → fs1 ≡ fs2
+field-lines-unique compat [] [] [] s1 s2 = refl
+field-lines-unique compat [] [] (_ ∷ _) s1 s2 = absurd s2
+field-lines-unique compat [] (_ ∷ _) _ s1 s2 = absurd s1
+field-lines-unique compat (_ ∷ _) [] _ s1 s2 = absurd s1
+field-lines-unique compat (_ ∷ _) (_ ∷ _) [] s1 s2 = absurd s2
+field-lines-unique compat (l ∷ ls) (f1 ∷ fs1) (f2 ∷ fs2) s1 s2 =
+  λ i. field-line-unique compat l f1 f2 s1.0 s2.0 i ∷ field-lines-unique compat ls fs1 fs2 s1.1 s2.1 i
+
+append-eq-of-length-eq : (a b u v : List ℕ) → length a ≡ length b → a ++ u ≡ b ++ v → (a ≡ b) × (u ≡ v)
+append-eq-of-length-eq [] [] u v el e = (refl, e)
+append-eq-of-length-eq [] (y ∷ ys) u v el e = absurd omega
+append-eq-of-length-eq (x ∷ xs) [] u v el e = absurd omega
+append-eq-of-length-eq (x ∷ xs) (y ∷ ys) u v el e =
+  let rest = append-eq-of-length-eq xs ys u v omega (tail-eq_of_cons-eq e) in
+  (λ i. head-eq_of_cons-eq e i ∷ rest.0 i, rest.1)
+
+hexdig-ne-cr-or-semi : (x : ℕ) → is_hexdig x ≡ true → (eqb x CR || eqb x 59) ≡ true → ⊥
+hexdig-ne-cr-or-semi x h1 h2 = grind
+
+starts-ext-crlf : (compat : Bool) (ext rest : List ℕ) → ExtOk compat ext
+  → StartsIn (λ x. eqb x CR || eqb x 59) (ext ++ (CR ∷ LF ∷ rest))
+starts-ext-crlf false [] rest ok = refl
+starts-ext-crlf false (_ ∷ _) rest ok = absurd (nil≢cons (sym ok))
+starts-ext-crlf true [] rest ok = refl
+starts-ext-crlf true (x ∷ xs) rest ok = grind
+
+ext-char-ne-cr : (x : ℕ) → (is_tchar x || eqb x 59 || eqb x 61) ≡ true → not (eqb x CR) ≡ true
+ext-char-ne-cr x h = grind
+
+ext-no-cr : (compat : Bool) (ext : List ℕ) → ExtOk compat ext → AllOf (λ x. not (eqb x CR)) ext
+ext-no-cr false ext ok = subst (AllOf (λ x. not (eqb x CR))) (sym ok) tt
+ext-no-cr true ext ok = AllOf-mono (λ x. is_tchar x || eqb x 59 || eqb x 61) (λ x. not (eqb x CR)) ext-char-ne-cr ext ok.1
+
+not-eqb48-ne-48 : (x : ℕ) → not (eqb x 48) ≡ true → 48 ≡ x → ⊥
+not-eqb48-ne-48 x h1 h2 = grind
+
+chunks-unique : (compat : Bool) (cs1 cs2 : List Chunk) (le1 le2 : List ℕ)
+  → AllChunks compat cs1 → AllChunks compat cs2
+  → chunks_text cs1 le1 ≡ chunks_text cs2 le2
+  → cs1 ≡ cs2
+chunks-unique compat [] [] le1 le2 ok1 ok2 e = refl
+chunks-unique compat [] (([], ext2, oct2) ∷ cs2) le1 le2 ok1 ok2 e = absurd ok2.0.0
+chunks-unique compat [] ((y ∷ ys, ext2, oct2) ∷ cs2) le1 le2 ok1 ok2 e =
+  absurd (not-eqb48-ne-48 y ok2.0.1 (head-eq_of_cons-eq e))
+chunks-unique compat (([], ext1, oct1) ∷ cs1) [] le1 le2 ok1 ok2 e = absurd ok1.0.0
+chunks-unique compat ((x ∷ xs, ext1, oct1) ∷ cs1) [] le1 le2 ok1 ok2 e =
+  absurd (not-eqb48-ne-48 x ok1.0.1 (sym (head-eq_of_cons-eq e)))
+chunks-unique compat ((sz1, ext1, oct1) ∷ cs1) ((sz2, ext2, oct2) ∷ cs2) le1 le2 ok1 ok2 e =
+  let sp1 = stop-unique is_hexdig (λ x. eqb x CR || eqb x 59) hexdig-ne-cr-or-semi
+              sz1 sz2
+              (ext1 ++ (CR ∷ LF ∷ (oct1 ++ (CR ∷ LF ∷ chunks_text cs1 le1))))
+              (ext2 ++ (CR ∷ LF ∷ (oct2 ++ (CR ∷ LF ∷ chunks_text cs2 le2))))
+              ok1.0.2 ok2.0.2
+              (starts-ext-crlf compat ext1 (oct1 ++ (CR ∷ LF ∷ chunks_text cs1 le1)) ok1.0.4)
+              (starts-ext-crlf compat ext2 (oct2 ++ (CR ∷ LF ∷ chunks_text cs2 le2)) ok2.0.4)
+              e in
+  let sp2 = stop-unique (λ x. not (eqb x CR)) (λ x. eqb x CR) (not-eqb-apart CR)
+              ext1 ext2
+              (CR ∷ LF ∷ (oct1 ++ (CR ∷ LF ∷ chunks_text cs1 le1)))
+              (CR ∷ LF ∷ (oct2 ++ (CR ∷ LF ∷ chunks_text cs2 le2)))
+              (ext-no-cr compat ext1 ok1.0.4) (ext-no-cr compat ext2 ok2.0.4)
+              refl refl sp1.1 in
+  let elen = sym ok1.0.5 ∙ ap (hex_from 0) sp1.0 ∙ ok2.0.5 in
+  let sp3 = append-eq-of-length-eq oct1 oct2
+              (CR ∷ LF ∷ chunks_text cs1 le1) (CR ∷ LF ∷ chunks_text cs2 le2)
+              elen (tail-eq_of_cons-eq (tail-eq_of_cons-eq sp2.1)) in
+  let rest = chunks-unique compat cs1 cs2 le1 le2 ok1.1 ok2.1
+               (tail-eq_of_cons-eq (tail-eq_of_cons-eq sp3.1)) in
+  λ i. (sp1.0 i, sp2.0 i, sp3.0 i) ∷ rest i
+
+-- §A5.5, §A5.6: under one framing, the octets after the head give one body. For chunked framing this is
+-- the work: chunk sizes end at the first octet that is no hex digit, the data's length is the size, and
+-- the last chunk (`0`) can't be read as a chunk (sizes have no leading zero).
+pub body-unique : (compat : Bool) (framing : Framing) (rest b1 b2 : List ℕ)
+  → Body compat framing rest b1 → Body compat framing rest b2 → b1 ≡ b2
+body-unique compat no_body rest b1 b2 s1 s2 = s1.1 ∙ sym s2.1
+body-unique compat (length_of n) rest b1 b2 s1 s2 = sym s1.0 ∙ s2.0
+body-unique compat chunked rest b1 b2 s1 s2 =
+  let ecs = chunks-unique compat s1.0 s2.0 s1.1 s2.1 s1.2 s2.2 (sym s1.4 ∙ s2.4) in
+  s1.5 ∙ ap chunks_data ecs ∙ sym s2.5
+body-unique compat refused rest b1 b2 s1 s2 = absurd s1
+
+-- T2.
+pub unambiguous : (compat : Bool) (input : List ℕ) (p1 p2 : Parse)
+  → Syntax compat input p1 → Syntax compat input p2 → p1 ≡ p2
+unambiguous compat input p1 p2 s1 s2 =
+  let eh = head-unique input s1.0 s2.0 s1.1 s2.1 s1.2 s2.2 s1.3 s2.3 in
+  let erq = request-line-unique compat s1.0 p1.method p2.method p1.target p2.target
+              s1.4 (subst (λ l. RequestLine compat l p2.method p2.target) (sym eh.0) s2.4) in
+  let ef = field-lines-unique compat s1.1 p1.fields p2.fields
+             s1.5 (subst (λ ls. FieldLines compat ls p2.fields) (sym eh.1) s2.5) in
+  let b2' = subst (λ fr. Body compat fr s1.2 p2.body) (sym (ap framing ef))
+              (subst (λ r. Body compat (framing p2.fields) r p2.body) (sym eh.2) s2.6) in
+  let eb = body-unique compat (framing p1.fields) s1.2 p1.body p2.body s1.6 b2' in
+  λ i. record { method = erq.0 i; target = erq.1 i; fields = ef i; body = eb i }
+
+-- T2 as SPEC.md §B4 states it, for `Accepts = Syntax × Valid` whatever the checks `Valid` on the parse are.
+pub unambiguous-accepts : (Valid : Parse → Type 0) (compat : Bool) (input : List ℕ) (p1 p2 : Parse)
+  → Syntax compat input p1 × Valid p1 → Syntax compat input p2 × Valid p2 → p1 ≡ p2
+unambiguous-accepts Valid compat input p1 p2 a1 a2 = unambiguous compat input p1 p2 a1.0 a2.0

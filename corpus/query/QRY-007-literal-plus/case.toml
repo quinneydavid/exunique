@@ -1,0 +1,9 @@
+id               = "QRY-007"
+title            = "Plus sign in query value kept literally"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 3986 §3.4", "SPEC §A4.5"]
+tags             = ["query", "normalization"]
+source           = 'GET /?q=a+b HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /?q=a+b HTTP/1.1\r\nhost: example.com\r\n\r\n'
+view_query       = ['q=a+b']

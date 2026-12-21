@@ -1,0 +1,8 @@
+id     = "HDR-010"
+title  = "Upgrade header rejected in v0.1"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "upgrade_unsupported"
+refs   = ["RFC 9110 §7.8", "SPEC §A5.7"]
+tags   = ["headers", "hop-by-hop"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\n\r\n'

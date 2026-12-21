@@ -1,0 +1,8 @@
+id     = "PTH-009"
+title  = "Dot-dot semicolon path parameter rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_target_char"
+refs   = ["SPEC §A4.2"]
+tags   = ["path", "bypass", "path-params"]
+source = 'GET /public/..;/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

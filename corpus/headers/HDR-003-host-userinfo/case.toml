@@ -1,0 +1,8 @@
+id     = "HDR-003"
+title  = "Host header containing userinfo rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_host"
+refs   = ["RFC 9110 §7.2", "SPEC §A5.3"]
+tags   = ["headers", "host"]
+source = 'GET / HTTP/1.1\r\nHost: user@example.com\r\n\r\n'

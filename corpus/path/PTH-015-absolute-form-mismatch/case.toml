@@ -1,0 +1,8 @@
+id     = "PTH-015"
+title  = "Absolute-form target with mismatched authority and Host"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "absolute_form"
+refs   = ["RFC 9112 §3.2.2", "SPEC §A4.1"]
+tags   = ["path", "target", "host-confusion"]
+source = 'GET http://evil.example/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

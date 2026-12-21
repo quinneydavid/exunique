@@ -1,0 +1,3 @@
+GET /%7Euser/%41bc HTTP/1.1
+Host: example.com
+

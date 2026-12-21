@@ -1,0 +1,8 @@
+id     = "SMG-014"
+title  = "Extra request smuggled after chunked body"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "trailing_data"
+refs   = ["CWE-444", "RFC 9112 §7.1", "SPEC §A5.6"]
+tags   = ["smuggling", "framing", "chunked"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\nGET /admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

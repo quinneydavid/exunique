@@ -1,0 +1,8 @@
+id     = "HDR-012"
+title  = "Header value containing obs-text rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "bad_field_char"
+refs   = ["RFC 9110 §5.5", "SPEC §A5.1", "SPEC §A8"]
+tags   = ["headers", "obs-text"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nX-Note: caf\xC3\xA9\r\n\r\n'

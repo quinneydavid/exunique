@@ -1,0 +1,8 @@
+id     = "SMG-020"
+title  = "Two spaces between method and request target"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_request_line"
+refs   = ["RFC 9112 §3", "SPEC §A3"]
+tags   = ["smuggling", "request-line"]
+source = 'GET  / HTTP/1.1\r\nHost: example.com\r\n\r\n'

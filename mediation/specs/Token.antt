@@ -1,0 +1,194 @@
+-- Compact JWS, HS256 only. Verify the original encoded signing input.
+from text.TextBytes use bytes
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.safereq_core.specs.Grammar use same, lowered
+from Rattle.safereq_mediation.types use token-Parts as Parts
+from Rattle.safereq_mediation.types use token-Verified as Verified
+from Rattle.safereq_mediation.types use json-Value as Value, json-Doc as Doc, json-Entry as Entry
+from Rattle.safereq_mediation.specs.Json use lookup, equal, json
+from Rattle.safereq_mediation.specs.Sha use hmac_sha256
+from Rattle.safereq_mediation.specs.Number use date
+from Rattle.safereq_mediation.specs.Codec use append, decode
+
+-- Equality on the first n octets. Both operands must have exactly 32.
+abbrev pub agrees : List ℕ → List ℕ → ℕ → Bool
+agrees xs ys zero = true
+agrees xs ys (suc i) = agrees xs ys i && eqb (get_or xs i 0) (get_or ys i 0)
+
+abbrev pub signature : List ℕ → List ℕ → Bool
+signature xs ys = eqb (length xs) 32 && eqb (length ys) 32 && agrees xs ys 32
+
+unfoldable pub part : Parts → ℕ → Parts
+part st b =
+  elim st [
+    Parts.Head h ↦ cond (eqb b 46) (Parts.Payload h []) (Parts.Head (append h b))
+  | Parts.Payload a p ↦ cond (eqb b 46) (Parts.Signature a p []) (Parts.Payload a (append p b))
+  | Parts.Signature x y z ↦ cond (eqb b 46) Parts.Malformed (Parts.Signature x y (append z b))
+  | Parts.Malformed ↦ Parts.Malformed
+  ]
+
+abbrev pub split_from : Parts → List ℕ → Parts
+split_from st [] = st
+split_from st (x ∷ xs) = split_from (part st x) xs
+
+abbrev pub split : List ℕ → Parts
+split xs = split_from (Parts.Head []) xs
+
+abbrev pub object : Doc → Option (List Entry)
+object d =
+  elim d [
+    Doc.Object ms ↦ Some ms
+  | Doc.Scalar v ↦ None
+  ]
+
+abbrev pub members : Option Doc → Option (List Entry)
+members d =
+  elim d [
+    Some v ↦ object v
+  | None ↦ None
+  ]
+
+abbrev pub parse : Option (List ℕ) → Option (List Entry)
+parse d =
+  elim d [
+    Some xs ↦ members (json xs)
+  | None ↦ None
+  ]
+
+abbrev pub algorithm : Value → Bool
+algorithm v =
+  elim v [
+    Value.Text t ↦ equal t (bytes "HS256")
+  | Value.Strings a ↦ false
+  | Value.Number n ↦ false
+  | Value.Other ↦ false
+  ]
+
+abbrev pub alg : Option Value → Bool
+alg v =
+  elim v [
+    Some x ↦ algorithm x
+  | None ↦ false
+  ]
+
+abbrev pub jwt : List ℕ → Bool
+jwt xs = same (lowered xs) (lowered (bytes "JWT"))
+
+abbrev pub media : Value → Bool
+media v =
+  elim v [
+    Value.Text t ↦ jwt t
+  | Value.Strings a ↦ false
+  | Value.Number n ↦ false
+  | Value.Other ↦ false
+  ]
+
+abbrev pub typ : ℕ → Option Value → Bool
+typ count v =
+  elim v [
+    None ↦ eqb count 1
+  | Some x ↦ (eqb count 2) && (media x)
+  ]
+
+-- With duplicates already excluded, checking the member count after
+-- finding alg and optional typ rules out every extension.
+unfoldable pub header : Option (List Entry) → Bool
+header d =
+  elim d [
+    None ↦ false
+  | Some ms ↦ (alg (lookup (bytes "alg") ms)) && (typ (length ms) (lookup (bytes "typ") ms))
+  ]
+
+abbrev pub number : Value → Option ℕ
+number v =
+  elim v [
+    Value.Text t ↦ None
+  | Value.Strings a ↦ None
+  | Value.Number n ↦ date n
+  | Value.Other ↦ None
+  ]
+
+abbrev pub expiry : Option Value → Option ℕ
+expiry v =
+  elim v [
+    None ↦ None
+  | Some x ↦ number x
+  ]
+
+abbrev pub start : Option Value → Option ℕ
+start v =
+  elim v [
+    None ↦ Some 0
+  | Some x ↦ number x
+  ]
+
+unfoldable pub window : ℕ → List Entry → ℕ → Option ℕ → Verified
+window now ms exp nbf =
+  elim nbf [
+    None ↦ Verified.Bad
+  | Some n ↦ cond ((leb n now) && (ltb now exp)) (Verified.Claims ms) Verified.Expired
+  ]
+
+abbrev pub check_dates : ℕ → List Entry → Option ℕ → Option ℕ → Verified
+check_dates now ms exp nbf =
+  elim exp [
+    None ↦ Verified.Bad
+  | Some e ↦ window now ms e nbf
+  ]
+
+unfoldable pub dates : ℕ → List Entry → Verified
+dates now ms = check_dates now ms (expiry (lookup (bytes "exp") ms)) (start (lookup (bytes "nbf") ms))
+
+abbrev pub payload : ℕ → Option (List Entry) → Verified
+payload now d =
+  elim d [
+    None ↦ Verified.Bad
+  | Some ms ↦ dates now ms
+  ]
+
+abbrev pub signing_input : List ℕ → List ℕ → List ℕ
+signing_input h p = h ++ [ 46 ] ++ p
+
+unfoldable pub signed : List ℕ → List ℕ → Option (List ℕ) → Bool
+signed key input mac =
+  elim mac [
+    None ↦ false
+  | Some sig ↦ signature sig (hmac_sha256 key input)
+  ]
+
+unfoldable pub authenticate : List ℕ → ℕ → List ℕ → List ℕ → List ℕ → Verified
+authenticate key now h p sig =
+  cond ((header (parse (decode h))) && (signed key (signing_input h p) (decode sig)))
+    (payload now (parse (decode p)))
+    (Verified.Bad)
+
+unfoldable pub verify : List ℕ → ℕ → List ℕ → Verified
+verify key now token =
+  elim (split token) [
+    Parts.Head a ↦ Verified.Bad
+  | Parts.Payload b c ↦ Verified.Bad
+  | Parts.Signature h p s ↦ authenticate key now h p s
+  | Parts.Malformed ↦ Verified.Bad
+  ]
+
+-- The integer parser rejects signs, fractions, exponents and overflow.
+-- Absence of nbf gives zero, the least representable clock value.
+abbrev pub Current : ℕ → List Entry → Type 0
+Current now claims =
+  (exp : ℕ) × (nbf : ℕ) ×
+  (expiry (lookup (bytes "exp") claims) ≡ Some exp) ×
+  (start (lookup (bytes "nbf") claims) ≡ Some nbf) ×
+  (now < exp) × (nbf ≤ now)
+
+abbrev pub ValidToken : List ℕ → ℕ → List ℕ → List Entry → Type 0
+ValidToken key now token claims =
+  (h : List ℕ) × (p : List ℕ) × (s : List ℕ) ×
+  (split token ≡ Parts.Signature h p s) ×
+  (header (parse (decode h)) ≡ true) ×
+  (decode s ≡ Some (hmac_sha256 key (h ++ [ 46 ] ++ p))) ×
+  (parse (decode p) ≡ Some claims) × Current now claims

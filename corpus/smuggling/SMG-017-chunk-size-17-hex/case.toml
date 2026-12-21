@@ -1,0 +1,8 @@
+id     = "SMG-017"
+title  = "Chunk size exceeding 16 hex digits"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_chunk"
+refs   = ["CWE-444", "SPEC §A5.6"]
+tags   = ["smuggling", "framing", "chunked"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000005\r\nhello\r\n0\r\n\r\n'

@@ -1,0 +1,8 @@
+id     = "SMG-009"
+title  = "Transfer-Encoding header continued via obs-fold"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "obs_fold"
+refs   = ["CWE-444", "RFC 9112 §5.2"]
+tags   = ["smuggling", "framing", "headers"]
+source           = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n identity\r\n\r\n0\r\n\r\n'

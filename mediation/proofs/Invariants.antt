@@ -1,0 +1,118 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.safereq_mediation.specs.Codec as codec
+use Rattle.safereq_mediation.specs.Lex as lex
+use Rattle.safereq_mediation.specs.Number as number
+use Rattle.safereq_mediation.specs.Json as json
+use Rattle.safereq_mediation.specs.Token as token
+use Rattle.safereq_mediation.specs.Access as access
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+use Rattle.safereq_mediation.crate.given as given
+use Rattle.safereq_mediation.specs.Sha as sha
+
+abbrev pub sha-schedule {𝓁} : given.sha-schedule-given {𝓁, _}
+sha-schedule = record {
+  loop-i = λ n. (n.i ≤ 64) × (length n.ws ≡ n.i) × (n.ws ≡ sha.schedule n.xs.now n.off n.i);
+  loop-i-measure = λ n. 64 - n.i;
+}
+
+abbrev pub sha-compress {𝓁} : given.sha-compress-given {𝓁, _}
+sha-compress = record {
+  loop-i = λ n. (n.i ≤ 64) × (n.work ≡ sha.rounds n.s n.ws n.i);
+  loop-i-measure = λ n. 64 - n.i;
+}
+
+abbrev pub sha-sha256 {𝓁} : given.sha-sha256-given {𝓁, _}
+sha-sha256 = record {
+  loop-i = λ n. (n.i ≤ length n.bs / 64) × (n.state ≡ sha.blocks n.bs n.i);
+  loop-i-measure = λ n. length n.bs / 64 - n.i;
+}
+
+abbrev pub sha-masked {𝓁} : given.sha-masked-given {𝓁, _}
+sha-masked = record {
+  loop-i = λ n. (n.i ≤ 64) × (n.out ≡ sha.masked n.key.now n.mask n.i);
+  loop-i-measure = λ n. 64 - n.i;
+}
+
+abbrev pub codec-scan {𝓁} : given.codec-scan-given {𝓁, _}
+codec-scan = record {
+  loop-x = λ n. codec.scan_from n.st n.x-iterator ≡ codec.scan n.xs.now;
+}
+
+abbrev pub lex-lex {𝓁} : given.lex-lex-given {𝓁, _}
+lex-lex = record {
+  loop-x = λ n. lex.lex_from n.st n.x-iterator ≡ lex.lex n.xs.now;
+}
+
+abbrev pub number-phase {𝓁} : given.number-phase-given {𝓁, _}
+number-phase = record {
+  loop-x = λ n. number.phase_from n.st n.x-iterator ≡ number.phase n.xs.now;
+}
+
+abbrev pub number-unsigned {𝓁} : given.number-unsigned-given {𝓁, _}
+number-unsigned = record {
+  loop-x = λ n. number.unsigned_from n.st n.x-iterator ≡ number.unsigned n.xs.now;
+}
+
+abbrev pub json-lookup {𝓁} : given.json-lookup-given {𝓁, _}
+json-lookup = record {
+  loop-x = λ n. json.lookup_from n.name.now n.st n.x-iterator ≡ json.lookup n.name.now n.xs.now;
+}
+
+abbrev pub json-parse {𝓁} : given.json-parse-given {𝓁, _}
+json-parse = record {
+  loop-x = λ n. json.parse_from n.st n.x-iterator ≡ json.parse n.xs.now;
+}
+
+abbrev pub token-signature {𝓁} : given.token-signature-given {𝓁, _}
+token-signature = record {
+  loop-i = λ n. (n.i ≤ 32) × (n.ok ≡ token.agrees n.xs.now n.ys.now n.i);
+  loop-i-measure = λ n. 32 - n.i;
+}
+
+abbrev pub token-split {𝓁} : given.token-split-given {𝓁, _}
+token-split = record {
+  loop-x = λ n. token.split_from n.st n.x-iterator ≡ token.split n.xs.now;
+}
+
+abbrev pub access-contains {𝓁} : given.access-contains-given {𝓁, _}
+access-contains = record {
+  loop-x = λ n. access.contains_from n.name.now n.st n.x-iterator ≡ access.contains n.name.now n.xs.now;
+}
+
+abbrev pub access-subset {𝓁} : given.access-subset-given {𝓁, _}
+access-subset = record {
+  loop-x = λ n. access.subset_from n.offered.now n.st n.x-iterator ≡ access.subset n.offered.now n.xs.now;
+}
+
+abbrev pub access-prefix {𝓁} : given.access-prefix-given {𝓁, _}
+access-prefix = record {
+  loop-i = λ n. (n.i ≤ length n.pre.now) × (n.ok ≡ access.aligned n.pre.now n.path.now n.i);
+  loop-i-measure = λ n. length n.pre - n.i;
+}
+
+abbrev pub access-first {𝓁} : given.access-first-given {𝓁, _}
+access-first = record {
+  loop-rule = λ n. access.first n.view.now n.rule-iterator ≡ access.first n.view.now n.xs.now;
+}
+
+abbrev pub access-credentials {𝓁} : given.access-credentials-given {𝓁, _}
+access-credentials = record {
+  loop-x = λ n. access.credentials_from n.st n.x-iterator ≡ access.credentials n.xs.now;
+}
+
+abbrev pub access-strip {𝓁} : given.access-strip-given {𝓁, _}
+access-strip = record {
+  loop-field = λ n. n.out ++ access.strip n.field-iterator ≡ access.strip n.xs.now;
+}
+
+abbrev pub access-strip_authorization {𝓁} : given.access-strip_authorization-given {𝓁, _}
+access-strip_authorization = record {
+  loop-pair = λ n. n.query ++ n.pair-iterator ≡ n.view.now.query;
+}

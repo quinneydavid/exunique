@@ -1,0 +1,8 @@
+id     = "HDR-004"
+title  = "Host reg-name with trailing dot rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_host"
+refs   = ["SPEC §A5.3"]
+tags   = ["headers", "host"]
+source = 'GET / HTTP/1.1\r\nHost: example.com.\r\n\r\n'

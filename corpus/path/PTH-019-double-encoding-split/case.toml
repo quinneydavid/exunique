@@ -1,0 +1,8 @@
+id     = "PTH-019"
+title  = "Double encoding whose hex digits are themselves escaped rejected in strict mode"
+mode   = ["strict"]
+expect = "reject"
+reason = "double_encoding"
+refs   = ["SPEC §A4.3", "SPEC §B3 T5"]
+tags   = ["path", "bypass", "encoding"]
+source = 'GET /%25%41B HTTP/1.1\r\nHost: example.com\r\n\r\n'

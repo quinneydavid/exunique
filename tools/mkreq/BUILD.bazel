@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "mkreq",
+    deps = [
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,191 @@
+-- RFC 8259 structural grammar. The stack stores one continuation per open container.
+from text.TextBytes use bytes
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, is_eq
+from Rattle.safereq_mediation.types use json-Value as Value
+from Rattle.safereq_mediation.types use json-Entry as Entry
+from Rattle.safereq_mediation.types use json-Doc as Doc
+from Rattle.safereq_mediation.types use json-Frame as Frame
+from Rattle.safereq_mediation.types use json-Parser as Parser
+from Rattle.safereq_mediation.types use lex-Atom as Atom
+from Rattle.safereq_mediation.specs.Lex use tokens
+from Rattle.safereq_mediation.specs.Number use valid
+
+abbrev pub equal : List ℕ → List ℕ → Bool
+equal = list_eq (λ x y. is_eq (nat_cmp x y))
+
+abbrev pub duplicate : Value → Value
+duplicate v = v
+
+abbrev pub find : List ℕ → Option Value → Entry → Option Value
+find name st entry =
+  elim entry [
+    Entry.Member k v ↦ cond (equal k name) (Some (duplicate v)) st
+  ]
+
+abbrev pub lookup_from : List ℕ → Option Value → List Entry → Option Value
+lookup_from name st [] = st
+lookup_from name st (x ∷ xs) = lookup_from name (find name st x) xs
+
+abbrev pub lookup : List ℕ → List Entry → Option Value
+lookup name xs = lookup_from name None xs
+
+unfoldable pub fresh : List ℕ → List Entry → Bool
+fresh name xs =
+  elim (lookup name xs) [
+    None ↦ true
+  | Some v ↦ false
+  ]
+
+abbrev pub insert : List Entry → Entry → List Entry
+insert xs v = xs ++ [ v ]
+
+abbrev pub push_frame : List Frame → Frame → List Frame
+push_frame xs v = xs ++ [ v ]
+
+abbrev pub push_text : List (List ℕ) → List ℕ → List (List ℕ)
+push_text xs v = xs ++ [ v ]
+
+abbrev pub collect : List (List ℕ) → Value → Option (List (List ℕ))
+collect xs v =
+  elim v [
+    Value.Text t ↦ Some (push_text xs t)
+  | Value.Strings a ↦ None
+  | Value.Number b ↦ None
+  | Value.Other ↦ None
+  ]
+
+abbrev pub item : Option (List (List ℕ)) → Value → Option (List (List ℕ))
+item xs v =
+  elim xs [
+    Some ts ↦ collect ts v
+  | None ↦ None
+  ]
+
+abbrev pub summary : Doc → Value
+summary doc =
+  elim doc [
+    Doc.Scalar v ↦ v
+  | Doc.Object m ↦ Value.Other
+  ]
+
+unfoldable pub deliver : List Frame → Frame → Doc → Parser
+deliver stack f doc =
+  elim f [
+    Frame.Root ↦ Parser.Done doc
+  | Frame.Key ks empty ↦ Parser.Error
+  | Frame.Colon ms name ↦ Parser.Error
+  | Frame.FieldValue fs k ↦ Parser.At stack (Frame.AfterField (insert fs (Entry.Member k (summary doc))))
+  | Frame.AfterField os ↦ Parser.Error
+  | Frame.Item xs first ↦ Parser.At stack (Frame.AfterItem (item xs (summary doc)))
+  | Frame.AfterItem ys ↦ Parser.Error
+  ]
+
+unfoldable pub close : List Frame → Doc → Parser
+close stack doc =
+  elim (get_elem? stack (length stack - 1)) [
+    None ↦ Parser.Error
+  | Some f ↦ deliver (take (length stack - 1) stack) f doc
+  ]
+
+abbrev pub array : Option (List (List ℕ)) → Doc
+array xs =
+  elim xs [
+    None ↦ Doc.Scalar Value.Other
+  | Some ts ↦ Doc.Scalar (Value.Strings ts)
+  ]
+
+unfoldable pub open_container : List Frame → Frame → ℕ → Parser
+open_container stack f b =
+  cond (leb 16 (length stack)) Parser.Error
+    (cond (eqb b 123) (Parser.At (push_frame stack f) (Frame.Key [] true))
+    (cond (eqb b 91) (Parser.At (push_frame stack f) (Frame.Item (Some []) true)) Parser.Error))
+
+unfoldable pub bare : List Frame → Frame → List ℕ → Parser
+bare stack f xs =
+  cond ((equal xs (bytes "true")) || (equal xs (bytes "false")) || (equal xs (bytes "null")))
+    (deliver stack f (Doc.Scalar Value.Other))
+    (cond (valid xs) (deliver stack f (Doc.Scalar (Value.Number xs))) Parser.Error)
+
+unfoldable pub value : List Frame → Frame → Atom → Parser
+value stack f a =
+  elim a [
+    Atom.Punct b ↦ open_container stack f b
+  | Atom.Bare xs ↦ bare stack f xs
+  | Atom.StringLit t ↦ deliver stack f (Doc.Scalar (Value.Text t))
+  ]
+
+abbrev pub is_punct : Atom → ℕ → Bool
+is_punct a b =
+  elim a [ Atom.Punct x ↦ eqb x b | Atom.Bare xs ↦ false | Atom.StringLit t ↦ false ]
+
+unfoldable pub key : List Frame → List Entry → Bool → Atom → Parser
+key stack fs empty a =
+  elim a [
+    Atom.Punct b ↦ cond (empty && (eqb b 125)) (close stack (Doc.Object fs)) Parser.Error
+  | Atom.Bare xs ↦ Parser.Error
+  | Atom.StringLit t ↦ cond (fresh t fs) (Parser.At stack (Frame.Colon fs t)) Parser.Error
+  ]
+
+-- The booleans in Key and Item allow an immediate close only when
+-- the container was just opened. A comma always clears that flag.
+unfoldable pub advance : List Frame → Frame → Atom → Parser
+advance stack f a =
+  elim f [
+    Frame.Root ↦ value stack Frame.Root a
+  | Frame.Key ks empty ↦ key stack ks empty a
+  | Frame.Colon ms name ↦ cond (is_punct a 58) (Parser.At stack (Frame.FieldValue ms name)) Parser.Error
+  | Frame.FieldValue fs k ↦ value stack (Frame.FieldValue fs k) a
+  | Frame.AfterField os ↦ cond (is_punct a 44)
+                            (Parser.At stack (Frame.Key os false))
+                            (cond (is_punct a 125) (close stack (Doc.Object os)) Parser.Error)
+  | Frame.Item xs first ↦ cond (first && (is_punct a 93))
+                            (close stack (array xs))
+                            (value stack (Frame.Item xs first) a)
+  | Frame.AfterItem ys ↦ cond (is_punct a 44)
+                           (Parser.At stack (Frame.Item ys false))
+                           (cond (is_punct a 93) (close stack (array ys)) Parser.Error)
+  ]
+
+abbrev pub step : Parser → Atom → Parser
+step st a =
+  elim st [
+    Parser.At stack f ↦ advance stack f a
+  | Parser.Done d ↦ Parser.Error
+  | Parser.Error ↦ Parser.Error
+  ]
+
+abbrev pub parse_from : Parser → List Atom → Parser
+parse_from st [] = st
+parse_from st (x ∷ xs) = parse_from (step st x) xs
+
+abbrev pub parse : List Atom → Parser
+parse xs = parse_from (Parser.At [] Frame.Root) xs
+
+abbrev pub document : List Atom → Option Doc
+document xs =
+  elim (parse xs) [
+    Parser.At stack f ↦ None
+  | Parser.Done d ↦ Some d
+  | Parser.Error ↦ None
+  ]
+
+abbrev pub parsed : Option (List Atom) → Option Doc
+parsed ts =
+  elim ts [
+    None ↦ None
+  | Some xs ↦ document xs
+  ]
+
+abbrev pub json : List ℕ → Option Doc
+json xs = parsed (tokens xs)
+
+-- The value includes the complete sequence of decoded JSON tokens, so it
+-- distinguishes even nested values that have identical claim projections.
+abbrev pub Json : List ℕ → (List Atom × Doc) → Type 0
+Json text v = (tokens text ≡ Some v.0) × (document v.0 ≡ Some v.1)

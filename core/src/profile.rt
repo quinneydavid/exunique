@@ -1,0 +1,335 @@
+//! The configuration (SPEC.md §A11), validated at construction (§B2).
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.core.specs.Traits.Iterator use values };
+ghost { from Rattle.safereq_core.specs.Code use compat_of };
+ghost { from Rattle.safereq_core.specs.Accepts use ProfileOk, member };
+
+use crate::chars::{is_tchar, lowercase};
+use crate::host;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Strict,
+    Compat,
+}
+
+impl Mode {
+    #[total]
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Strict => "strict",
+            Mode::Compat => "compat",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientForwarding {
+    Strip,
+    Reject,
+    Preserve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_request_line: usize,
+    pub max_field_line: usize,
+    pub max_header_bytes: usize,
+    pub max_header_count: usize,
+    pub max_body: u64,
+    pub max_path_segments: usize,
+    pub max_query_params: usize,
+    pub max_chunk_count: usize,
+}
+
+impl Limits {
+    #[total]
+    pub fn defaults() -> Limits {
+        Limits {
+            max_request_line: 8192,
+            max_field_line: 8192,
+            max_header_bytes: 16384,
+            max_header_count: 100,
+            max_body: 10_485_760,
+            max_path_segments: 64,
+            max_query_params: 128,
+            max_chunk_count: 4096,
+        }
+    }
+}
+
+/// What a caller fills in; [`Profile::new`] checks it.
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub struct ProfileConfig {
+    pub mode: Mode,
+    pub allowed_methods: Vec<Vec<u8>>,
+    pub allowed_hosts: Vec<Vec<u8>>,
+    pub client_forwarding: ClientForwarding,
+    pub singleton_fields: Vec<Vec<u8>>,
+    pub limits: Limits,
+}
+
+impl ProfileConfig {
+    #[total]
+    pub fn defaults() -> ProfileConfig {
+        ProfileConfig {
+            mode: Mode::Strict,
+            allowed_methods: words(&["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]),
+            allowed_hosts: Vec::new(),
+            client_forwarding: ClientForwarding::Strip,
+            singleton_fields: words(&DEFAULT_SINGLETONS),
+            limits: Limits::defaults(),
+        }
+    }
+}
+
+pub const DEFAULT_SINGLETONS: [&str; 12] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "authorization",
+    "proxy-authorization",
+    "content-type",
+    "cookie",
+    "expect",
+    "connection",
+    "upgrade",
+    "origin",
+    "referer",
+];
+
+/// Fields that stay singletons whatever the configuration: dropping one would let a request be
+/// framed or routed two ways (T2, T6).
+const REQUIRED_SINGLETONS: [&str; 3] = ["host", "content-length", "transfer-encoding"];
+
+#[total]
+fn words(list: &[&str]) -> Vec<Vec<u8>>
+    ensures { result ≡ values list.now }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < list.len() {
+        out.push(list[i].as_bytes().to_vec());
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn all_tchar(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_tchar(bytes[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn contains_slice(list: &[Vec<u8>], needle: &[u8]) -> bool
+    ensures { result ≡ member needle.now list.now }
+{
+    let mut i = 0;
+    while i < list.len() {
+        if list[i].as_slice() == needle {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Drop)]
+pub enum ProfileError {
+    /// A method that isn't a token, or one never allowed (CONNECT, TRACE).
+    BadMethod(Vec<u8>),
+    /// An `allowed_hosts` entry that isn't a valid host without a port.
+    BadHost(Vec<u8>),
+    /// A `singleton_fields` entry that isn't a field name.
+    BadFieldName(Vec<u8>),
+    /// `singleton_fields` leaves out host, content-length or transfer-encoding.
+    MissingSingleton(&'static str),
+    /// A limit of zero.
+    ZeroLimit(&'static str),
+}
+
+/// A validated profile.
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub struct Profile {
+    mode: Mode,
+    allowed_methods: Vec<Vec<u8>>,
+    allowed_hosts: Vec<Vec<u8>>,
+    client_forwarding: ClientForwarding,
+    singleton_fields: Vec<Vec<u8>>,
+    limits: Limits,
+}
+
+impl Profile {
+    #[total]
+    pub fn new(config: ProfileConfig) -> Result<Profile, ProfileError>
+        ensures { elim result [ Err _ ↦ ⊤ | Ok prof ↦ ProfileOk prof ] }
+    {
+        let mut mi = 0;
+        while mi < config.allowed_methods.len() {
+            let m = &config.allowed_methods[mi];
+            if m.is_empty() || !all_tchar(m) || m.as_slice() == b"CONNECT" || m.as_slice() == b"TRACE" {
+                return Err(ProfileError::BadMethod(m.clone()));
+            }
+            mi += 1;
+        }
+        let mut hosts = Vec::new();
+        let mut hi = 0;
+        while hi < config.allowed_hosts.len() {
+            let h = &config.allowed_hosts[hi];
+            match host::parse(h) {
+                Some(parsed) => {
+                    if parsed.has_port {
+                        return Err(ProfileError::BadHost(h.clone()));
+                    }
+                    hosts.push(parsed.canonical);
+                }
+                None => return Err(ProfileError::BadHost(h.clone())),
+            }
+            hi += 1;
+        }
+        let mut singles = Vec::new();
+        let mut fi = 0;
+        while fi < config.singleton_fields.len() {
+            let f = &config.singleton_fields[fi];
+            if f.is_empty() || !all_tchar(f) {
+                return Err(ProfileError::BadFieldName(f.clone()));
+            }
+            singles.push(lowercase(f));
+            fi += 1;
+        }
+        let mut ri = 0;
+        while ri < REQUIRED_SINGLETONS.len() {
+            let required = REQUIRED_SINGLETONS[ri];
+            if !contains_slice(&singles, required.as_bytes()) {
+                return Err(ProfileError::MissingSingleton(required));
+            }
+            ri += 1;
+        }
+        let l = config.limits;
+        let named = [
+            (l.max_request_line, "max_request_line"),
+            (l.max_field_line, "max_field_line"),
+            (l.max_header_bytes, "max_header_bytes"),
+            (l.max_header_count, "max_header_count"),
+            (l.max_path_segments, "max_path_segments"),
+            (l.max_query_params, "max_query_params"),
+            (l.max_chunk_count, "max_chunk_count"),
+        ];
+        let mut ni = 0;
+        while ni < named.len() {
+            let (value, name) = named[ni];
+            if value == 0 {
+                return Err(ProfileError::ZeroLimit(name));
+            }
+            ni += 1;
+        }
+        if l.max_body == 0 {
+            return Err(ProfileError::ZeroLimit("max_body"));
+        }
+        Ok(Profile {
+            mode: config.mode,
+            allowed_methods: config.allowed_methods,
+            allowed_hosts: hosts,
+            client_forwarding: config.client_forwarding,
+            singleton_fields: singles,
+            limits: l,
+        })
+    }
+
+    /// The defaults of §A11 in strict mode.
+    #[total]
+    pub fn strict() -> Profile
+        ensures { ProfileOk result }
+    {
+        Profile {
+            mode: Mode::Strict,
+            allowed_methods: words(&["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]),
+            allowed_hosts: Vec::new(),
+            client_forwarding: ClientForwarding::Strip,
+            singleton_fields: words(&DEFAULT_SINGLETONS),
+            limits: Limits::defaults(),
+        }
+    }
+
+    /// The defaults of §A11 in compat mode.
+    #[total]
+    pub fn compat() -> Profile
+        ensures { ProfileOk result }
+    {
+        Profile::strict().with_mode(Mode::Compat)
+    }
+
+    /// The same profile in another mode. The mode isn't validated, so a valid profile stays valid.
+    #[total]
+    pub fn with_mode(&self, mode: Mode) -> Profile
+        ensures { ProfileOk self.now → ProfileOk result }
+    {
+        // Field by field (not a derived clone of the whole), so each clone is known to be equal.
+        Profile {
+            mode,
+            allowed_methods: self.allowed_methods.clone(),
+            allowed_hosts: self.allowed_hosts.clone(),
+            client_forwarding: self.client_forwarding,
+            singleton_fields: self.singleton_fields.clone(),
+            limits: self.limits,
+        }
+    }
+
+    #[total]
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    #[total]
+    pub fn is_compat(&self) -> bool
+        ensures { result ≡ compat_of self.now }
+    {
+        matches!(self.mode, Mode::Compat)
+    }
+
+    #[total]
+    pub fn limits(&self) -> &Limits
+    ensures { result.now ≡ self.now.limits }
+    {
+        &self.limits
+    }
+
+    #[total]
+    pub fn client_forwarding(&self) -> ClientForwarding
+    ensures { result ≡ self.now.client_forwarding }
+    {
+        self.client_forwarding
+    }
+
+    #[total]
+    pub fn method_allowed(&self, method: &[u8]) -> bool
+    ensures { result ≡ member method.now self.now.allowed_methods }
+    {
+        contains_slice(&self.allowed_methods, method)
+    }
+
+    /// `host` is canonical and has no port.
+    #[total]
+    pub fn host_allowed(&self, host: &[u8]) -> bool
+    ensures { result ≡ (eqb (length self.now.allowed_hosts) 0 || member host.now self.now.allowed_hosts) }
+    {
+        self.allowed_hosts.is_empty() || contains_slice(&self.allowed_hosts, host)
+    }
+
+    /// `name` is lowercase.
+    #[total]
+    pub fn is_singleton(&self, name: &[u8]) -> bool
+    ensures { result ≡ member name.now self.now.singleton_fields }
+    {
+        contains_slice(&self.singleton_fields, name)
+    }
+}

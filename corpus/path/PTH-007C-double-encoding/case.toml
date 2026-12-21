@@ -1,0 +1,8 @@
+id               = "PTH-007C"
+title            = "Double percent-encoding preserved as %25 in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["SPEC §A4.3", "SPEC §A8"]
+tags             = ["path", "encoding", "compat"]
+source           = 'GET /public/%252e%252e/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /public/%252e%252e/admin HTTP/1.1\r\nhost: example.com\r\n\r\n'

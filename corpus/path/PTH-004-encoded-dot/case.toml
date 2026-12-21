@@ -1,0 +1,8 @@
+id     = "PTH-004"
+title  = "Percent-encoded dot in path segment"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "encoded_dot"
+refs   = ["RFC 3986 §2.1", "SPEC §A4.3"]
+tags   = ["path", "traversal", "encoding"]
+source = 'GET /public/%2e%2e/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

@@ -1,0 +1,8 @@
+id     = "PTH-014"
+title  = "Fragment identifier in request target rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "fragment"
+refs   = ["RFC 9112 §3.2", "SPEC §A4.1"]
+tags   = ["path", "target"]
+source = 'GET /admin#frag HTTP/1.1\r\nHost: example.com\r\n\r\n'

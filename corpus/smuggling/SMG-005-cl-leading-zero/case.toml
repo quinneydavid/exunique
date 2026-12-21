@@ -1,0 +1,8 @@
+id     = "SMG-005"
+title  = "Content-Length with leading zero"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_content_length"
+refs   = ["CWE-444", "SPEC §A5.5"]
+tags   = ["smuggling", "framing"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 05\r\n\r\nhello'

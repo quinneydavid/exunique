@@ -1,0 +1,8 @@
+id     = "PTH-005"
+title  = "Percent-encoded forward slash in path"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "encoded_separator"
+refs   = ["RFC 3986 §2.2", "SPEC §A4.3"]
+tags   = ["path", "bypass", "encoding"]
+source = 'GET /admin%2fusers HTTP/1.1\r\nHost: example.com\r\n\r\n'

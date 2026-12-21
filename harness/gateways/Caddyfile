@@ -1,0 +1,11 @@
+# Minimal default Caddyfile (Caddy 2.11.9).
+# Disables automatic HTTPS so Caddy serves plain HTTP on :8080, and sets only
+# `reverse_proxy echo:8080` with no path or header tuning.
+
+{
+	auto_https off
+}
+
+:8080 {
+	reverse_proxy echo:8080
+}

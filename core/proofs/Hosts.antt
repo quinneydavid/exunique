@@ -1,0 +1,818 @@
+-- Lemmas for proving host::* against Host.CanonicalHost.
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_take, drop_next, is_nil, take_next
+from Rattle.safereq_core.crate.proofs.Canonical use decimal-ge10, decimal-lt10
+from Rattle.safereq_core.crate.proofs.Chunks use AllOf-get_elem?, AllOf-mono, slice-length, slice-to-end
+from Rattle.safereq_core.crate.proofs.Fields use slice-cons, slice-snoc, slice-split
+from Rattle.safereq_core.crate.proofs.Framing use get_elem?-lowered, length-lowered, lowered-append
+from Rattle.safereq_core.crate.proofs.Head use AllOf-snoc, filled-of-length-pos, get_elem?-drop, slice-empty, slice-step
+from Rattle.safereq_core.specs.Canonical use decimal, decimal_with
+from Rattle.safereq_core.specs.Code use slice
+from Rattle.safereq_core.specs.Grammar use AllOf, Filled, StartsIn, is_alpha, is_digit, is_hexdig, lower, lowered
+from Rattle.safereq_core.specs.Helpers use IPv4Prefix, lz, lz_go
+from Rattle.safereq_core.specs.Host use
+  Groups, IPv4, IPv6Text, Label, Labels, coloned, dotted, hex_digit_text, hex_text, hex_with,
+  is_ldh_lower, last_of, longest_zeros, looks_numeric, zeros
+from native.Bits use bit_and-zero, bit_and_step
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take, take, take-add, take-append-drop, take_of_length-le
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, head-eq_of_cons-eq, tail-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- General list / AllOf helpers.
+
+pub AllOf-from-get_elem? : (p : ℕ → Bool) (xs : List ℕ)
+  → ((i x : ℕ) → get_elem? xs i ≡ some x → p x ≡ true)
+  → AllOf p xs
+AllOf-from-get_elem? p [] _ = tt
+AllOf-from-get_elem? p (y ∷ ys) h =
+  (h 0 y refl, AllOf-from-get_elem? p ys (λ i x hx. h (suc i) x hx))
+
+pub AllOf-lowered : (p q : ℕ → Bool) (xs : List ℕ)
+  → ((x : ℕ) → p x ≡ true → q (lower x) ≡ true)
+  → AllOf p xs → AllOf q (lowered xs)
+AllOf-lowered p q [] _ _ = tt
+AllOf-lowered p q (x ∷ xs) f h = (f x h.0, AllOf-lowered p q xs f h.1)
+
+-- `lowered` leaves `decimal` and `IPv4` strings unchanged.
+
+pub lowered-decimal_with : (f n : ℕ) → lowered (decimal_with f n) ≡ decimal_with f n
+lowered-decimal_with zero _ = refl
+lowered-decimal_with (suc f) n =
+  let c : (n < 10) ⊎ (10 ≤ n) = omega in
+  elim c [
+    inl hlt ↦ grind only hlt
+  | inr hge ↦
+      let hltb : ltb n 10 ≡ false = grind only hge in
+      let ih = lowered-decimal_with f (n / 10) in
+      let hdigit : lower (48 + n % 10) ≡ 48 + n % 10 = grind in
+      grind only (hltb, ih, hdigit, lowered-append)
+  ]
+
+pub lowered-decimal : (n : ℕ) → lowered (decimal n) ≡ decimal n
+lowered-decimal n = lowered-decimal_with (suc n) n
+
+pub lowered-IPv4 : (xs : List ℕ) → IPv4 xs → lowered xs ≡ xs
+lowered-IPv4 xs (a, b, c, d, _, _, _, _, heq) =
+  let h1 : lowered (decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ decimal d))))))
+         ≡ decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ decimal d))))) =
+    lowered-append (decimal a) (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ decimal d)))))
+    ∙ ap (λ l. l ++ (46 ∷ lowered (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ decimal d)))))) (lowered-decimal a)
+    ∙ ap (λ r. decimal a ++ (46 ∷ r)) (
+        lowered-append (decimal b) (46 ∷ (decimal c ++ (46 ∷ decimal d)))
+        ∙ ap (λ l. l ++ (46 ∷ lowered (decimal c ++ (46 ∷ decimal d)))) (lowered-decimal b)
+        ∙ ap (λ r. decimal b ++ (46 ∷ r)) (
+            lowered-append (decimal c) (46 ∷ decimal d)
+            ∙ ap (λ l. l ++ (46 ∷ lowered (decimal d))) (lowered-decimal c)
+            ∙ ap (λ r. decimal c ++ (46 ∷ r)) (lowered-decimal d)
+          )
+      ) in
+  ap lowered heq ∙ h1 ∙ sym heq
+
+-- Decimal digit accumulation lemmas (for `port_is_valid` and `ipv4_is_strict`).
+
+pub decimal-single : (b : ℕ) → 48 ≤ b → b ≤ 57 → decimal (b - 48) ≡ [ b ]
+decimal-single b hlo hhi =
+  decimal-lt10 (b - 48) omega ∙ ap (λ x. [ x ]) omega
+
+pub decimal-step : (n b : ℕ) → 1 ≤ n → 48 ≤ b → b ≤ 57
+  → decimal (n * 10 + (b - 48)) ≡ decimal n ++ [ b ]
+decimal-step n b hn hlo hhi =
+  let m = n * 10 + (b - 48) in
+  let hge : 10 ≤ m = omega in
+  let hdiv : m / 10 ≡ n = grind only (hlo, hhi) in
+  let hmod : 48 + m % 10 ≡ b = grind only (hlo, hhi) in
+  decimal-ge10 m hge
+  ∙ ap (λ q. decimal q ++ [ 48 + m % 10 ]) hdiv
+  ∙ ap (λ d. decimal n ++ [ d ]) hmod
+
+-- Slice helper for `host::parse` bracketed IPv6: `v[..close+1] ≡ 91 ∷ (v[1..close] ++ [93])`.
+
+pub bracketed-slice : (v : List ℕ) (close : ℕ)
+  → 1 ≤ close → close < length v
+  → get_elem? v 0 ≡ some 91 → get_elem? v close ≡ some 93
+  → take (close + 1) v ≡ 91 ∷ (slice v 1 close ++ [ 93 ])
+bracketed-slice v close h1 hlt h91 h93 =
+  let e : close ≡ 1 + (close - 1) = omega in
+  take_next v close h93
+  ∙ ap (λ t. t ++ [ 93 ]) (
+      ap (λ n. take n v) e
+      ∙ take-add 1 (close - 1) v
+      ∙ ap (λ l. l ++ slice v 1 close) (take_next v 0 h91)
+    )
+
+-- `take (i + 1) xs ≡ take start xs ++ (slice xs start i ++ [ x ])` when `xs[i] = some x`.
+
+pub take-next-split : (xs : List ℕ) (start i x : ℕ)
+  → start ≤ i → get_elem? xs i ≡ some x
+  → take (i + 1) xs ≡ take start xs ++ (slice xs start i ++ [ x ])
+take-next-split xs start i x hsi hx =
+  let e : i ≡ start + (i - start) = omega in
+  take_next xs i hx
+  ∙ ap (λ t. t ++ [ x ]) (ap (λ n. take n xs) e ∙ take-add start (i - start) xs)
+  ∙ append_assoc (take start xs) (slice xs start i) [ x ]
+
+pub IPv4Prefix-step : (parts n : ℕ) (pre part : List ℕ)
+  → parts < 4 → n ≤ 255 → IPv4Prefix parts pre → decimal n ≡ part
+  → IPv4Prefix (parts + 1) (pre ++ (part ++ [ 46 ]))
+IPv4Prefix-step zero n pre part _ hn hpre hdec =
+  (n, hn, ap (λ l. l ++ (part ++ [ 46 ])) hpre ∙ ap (λ d. d ++ [ 46 ]) (sym hdec))
+IPv4Prefix-step (suc zero) n pre part _ hn (a, ha, hpre) hdec =
+  (a, n, ha, hn,
+    ap (λ l. l ++ (part ++ [ 46 ])) hpre
+    ∙ append_assoc (decimal a) [ 46 ] (part ++ [ 46 ])
+    ∙ ap (λ d. decimal a ++ (46 ∷ (d ++ [ 46 ]))) (sym hdec))
+IPv4Prefix-step (suc (suc zero)) n pre part _ hn (a, b, ha, hb, hpre) hdec =
+  (a, b, n, ha, hb, hn,
+    ap (λ l. l ++ (part ++ [ 46 ])) hpre
+    ∙ append_assoc (decimal a) (46 ∷ (decimal b ++ [ 46 ])) (part ++ [ 46 ])
+    ∙ ap (λ r. decimal a ++ (46 ∷ r)) (
+        append_assoc (decimal b) [ 46 ] (part ++ [ 46 ])
+        ∙ ap (λ d. decimal b ++ (46 ∷ (d ++ [ 46 ]))) (sym hdec)
+      ))
+IPv4Prefix-step (suc (suc (suc zero))) _ _ _ _ _ _ _ = tt
+IPv4Prefix-step (suc (suc (suc (suc _)))) _ _ _ hlt _ _ _ = absurd (omega only hlt)
+
+pub IPv4Prefix-finish : (n : ℕ) (pre part : List ℕ)
+  → n ≤ 255 → IPv4Prefix 3 pre → decimal n ≡ part → IPv4 (pre ++ part)
+IPv4Prefix-finish n pre part hn (a, b, c, ha, hb, hc, hpre) hdec =
+  (a, b, c, n, ha, hb, hc, hn,
+    ap (λ l. l ++ part) hpre
+    ∙ append_assoc (decimal a) (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ [ 46 ])))) part
+    ∙ ap (λ r. decimal a ++ (46 ∷ r)) (
+        append_assoc (decimal b) (46 ∷ (decimal c ++ [ 46 ])) part
+        ∙ ap (λ r. decimal b ++ (46 ∷ r)) (
+            append_assoc (decimal c) [ 46 ] part
+            ∙ ap (λ d. decimal c ++ (46 ∷ d)) (sym hdec)
+          )
+      ))
+
+-- `Label`, `Labels`, `dotted`, `last_of`, and `looks_numeric` helpers.
+
+pub is_ldh_lower-of-lower : (b : ℕ)
+  → (is_alpha b || is_digit b || eqb b 45) ≡ true
+  → is_ldh_lower (lower b) ≡ true
+is_ldh_lower-of-lower b h = grind only h
+
+pub lower-ne-45 : (b : ℕ) → (b ≡ 45 → ⊥) → not (eqb (lower b) 45) ≡ true
+lower-ne-45 b hne = grind only hne
+
+pub lower-ne-46 : (b : ℕ) → not (eqb b 46) ≡ true → not (eqb (lower b) 46) ≡ true
+lower-ne-46 b h = grind only h
+
+pub lower-not-digit : (b : ℕ) → is_digit b ≡ false → is_digit (lower b) ≡ false
+lower-not-digit b h = grind only h
+
+pub lower-not-hexdig : (b : ℕ) → is_hexdig b ≡ false → is_hexdig (lower b) ≡ false
+lower-not-hexdig b h = grind only h
+
+StartsIn-snoc-swap : (p : ℕ → Bool) (u : List ℕ) (h a b : ℕ)
+  → StartsIn p ((u ++ [ h ]) ++ [ a ]) → StartsIn p ((u ++ [ h ]) ++ [ b ])
+StartsIn-snoc-swap p [] h a b x = x
+StartsIn-snoc-swap p (_ ∷ _) h a b x = x
+
+StartsIn-append-right : (p : ℕ → Bool) (u : List ℕ) (h a : ℕ)
+  → StartsIn p (u ++ [ h ]) → StartsIn p ((u ++ [ h ]) ++ [ a ])
+StartsIn-append-right p [] h a x = x
+StartsIn-append-right p (_ ∷ _) h a x = x
+
+pub mk-Label-single : (a : ℕ) → is_ldh_lower a ≡ true → not (eqb a 45) ≡ true → Label [ a ]
+mk-Label-single a ha hne = (tt, refl, (ha, tt), hne, hne)
+
+pub mk-Label-snoc : (a : ℕ) (xs : List ℕ) (y : ℕ)
+  → leb (length (a ∷ (xs ++ [ y ]))) 63 ≡ true
+  → is_ldh_lower a ≡ true → AllOf is_ldh_lower xs → is_ldh_lower y ≡ true
+  → not (eqb a 45) ≡ true → not (eqb y 45) ≡ true
+  → Label (a ∷ (xs ++ [ y ]))
+mk-Label-snoc a [] y hlen ha _ hy hna hny =
+  (tt, hlen, (ha, (hy, tt)), hna, hny)
+mk-Label-snoc a (b ∷ []) y hlen ha hxs hy hna hny =
+  (tt, hlen, (ha, (hxs.0, (hy, tt))), hna, hny)
+mk-Label-snoc a (b ∷ c ∷ cs) y hlen ha hxs hy hna hny =
+  let hlen' : leb (length (97 ∷ ((c ∷ cs) ++ [ y ]))) 63 ≡ true = grind (hlen, length-append) in
+  let ih = mk-Label-snoc 97 (c ∷ cs) y hlen' refl hxs.1 hy refl hny in
+  let hrev1 = StartsIn-snoc-swap (λ x. not (eqb x 45)) _ c 97 b ih.4 in
+  let hrev2 = StartsIn-append-right (λ x. not (eqb x 45)) _ b a hrev1 in
+  (tt, hlen, (ha, AllOf-snoc is_ldh_lower (b ∷ c ∷ cs) y hxs hy), hna, hrev2)
+
+pub mk-Label-from-list : (l : List ℕ)
+  → 0 < length l → length l ≤ 63
+  → AllOf is_ldh_lower l
+  → ((x : ℕ) → get_elem? l 0 ≡ some x → not (eqb x 45) ≡ true)
+  → ((y : ℕ) → get_elem? l (length l - 1) ≡ some y → not (eqb y 45) ≡ true)
+  → Label l
+mk-Label-from-list [] hpos _ _ _ _ = absurd (omega only hpos)
+mk-Label-from-list (a ∷ []) _ _ hall h0 _ = mk-Label-single a hall.0 (h0 a refl)
+mk-Label-from-list (a ∷ b ∷ bs) _ hle hall h0 hlast =
+  let k = length (b ∷ bs) in
+  let hk : 0 < k = omega in
+  let ek : k ≡ suc (k - 1) = omega in
+  let h1 : get_elem? (a ∷ b ∷ bs) k ≡ get_elem? (b ∷ bs) (k - 1) =
+    ap (λ n. get_elem? (a ∷ b ∷ bs) n) ek in
+  let hget : (y : ℕ) × (get_elem? (b ∷ bs) (k - 1) ≡ some y) =
+    get-last (b ∷ bs) hk in
+  let y = hget.0 in
+  let hy_get : get_elem? (b ∷ bs) (k - 1) ≡ some y = hget.1 in
+  let ek2 : k ≡ (k - 1) + 1 = omega in
+  let hsnoc : b ∷ bs ≡ take (k - 1) (b ∷ bs) ++ [ y ] =
+    sym (take_of_length-le (b ∷ bs) {i = k} omega)
+    ∙ ap (λ n. take n (b ∷ bs)) ek2
+    ∙ take_next (b ∷ bs) (k - 1) hy_get in
+  let mid = take (k - 1) (b ∷ bs) in
+  let hl_eq : a ∷ b ∷ bs ≡ a ∷ (mid ++ [ y ]) = ap (λ t. a ∷ t) hsnoc in
+  let hmid_all : AllOf is_ldh_lower (mid ++ [ y ]) = subst (AllOf is_ldh_lower) hsnoc hall.1 in
+  let hall_mid : AllOf is_ldh_lower mid = AllOf-left is_ldh_lower mid [ y ] hmid_all in
+  let hy_ldh : is_ldh_lower y ≡ true = (AllOf-right is_ldh_lower mid [ y ] hmid_all).0 in
+  let ek3 : length (a ∷ b ∷ bs) - 1 ≡ k = omega in
+  let hny : not (eqb y 45) ≡ true = hlast y (ap (get_elem? (a ∷ b ∷ bs)) ek3 ∙ h1 ∙ hy_get) in
+  let hna : not (eqb a 45) ≡ true = h0 a refl in
+  let hlen_b : leb (length (a ∷ (mid ++ [ y ]))) 63 ≡ true =
+    grind (ap length (sym hl_eq), hle) in
+  subst Label (sym hl_eq) (mk-Label-snoc a mid y hlen_b hall.0 hall_mid hy_ldh hna hny)
+  where
+    get-last : (xs : List ℕ) → 0 < length xs → (y : ℕ) × (get_elem? xs (length xs - 1) ≡ some y)
+    get-last [] h = absurd (omega only h)
+    get-last (x ∷ []) _ = (x, refl)
+    get-last (x ∷ y ∷ ys) _ =
+      let ih = get-last (y ∷ ys) omega in
+      let e : length (x ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega in
+      (ih.0, ap (get_elem? (x ∷ y ∷ ys)) e ∙ ih.1)
+    AllOf-left : (p : ℕ → Bool) (xs ys : List ℕ) → AllOf p (xs ++ ys) → AllOf p xs
+    AllOf-left p [] _ _ = tt
+    AllOf-left p (_ ∷ xs) ys h = (h.0, AllOf-left p xs ys h.1)
+    AllOf-right : (p : ℕ → Bool) (xs ys : List ℕ) → AllOf p (xs ++ ys) → AllOf p ys
+    AllOf-right p [] _ h = h
+    AllOf-right p (_ ∷ xs) ys h = AllOf-right p xs ys h.1
+
+pub Labels-snoc : (ls : List (List ℕ)) (l : List ℕ) → Labels ls → Label l → Labels (ls ++ [ l ])
+Labels-snoc [] _ h _ = absurd h
+Labels-snoc (x ∷ []) l hx hl = (hx, hl)
+Labels-snoc (x ∷ y ∷ ys) l h hl = (h.0, Labels-snoc (y ∷ ys) l h.1 hl)
+
+pub dotted-snoc : (ls : List (List ℕ)) (l : List ℕ) → Labels ls → dotted (ls ++ [ l ]) ≡ dotted ls ++ (46 ∷ l)
+dotted-snoc [] _ h = absurd h
+dotted-snoc (x ∷ []) l _ = refl
+dotted-snoc (x ∷ y ∷ ys) l h =
+  ap (λ r. x ++ (46 ∷ r)) (dotted-snoc (y ∷ ys) l h.1)
+  ∙ sym (append_assoc x (46 ∷ dotted (y ∷ ys)) (46 ∷ l))
+
+-- Uniqueness of the last label after the last `.` (46).
+
+pub AllOf-not-dot-of-Label : (l : List ℕ) → Label l → AllOf (λ x. not (eqb x 46)) l
+AllOf-not-dot-of-Label l h = AllOf-mono is_ldh_lower (λ x. not (eqb x 46)) l (λ x hx. grind only hx) h.2
+
+no-dot-in-append : (xs ys : List ℕ) → AllOf (λ x. not (eqb x 46)) (xs ++ (46 ∷ ys)) → ⊥
+no-dot-in-append [] ys h = absurd (grind only h.0)
+no-dot-in-append (_ ∷ xs) ys h = no-dot-in-append xs ys h.1
+
+split-at-dot : (l rest pre suf : List ℕ)
+  → AllOf (λ x. not (eqb x 46)) l
+  → l ++ (46 ∷ rest) ≡ pre ++ (46 ∷ suf)
+  → ((l ≡ pre) × (rest ≡ suf)) ⊎ ((mid : List ℕ) × (rest ≡ mid ++ (46 ∷ suf)))
+split-at-dot [] rest [] suf _ heq = inl (refl, tail-eq_of_cons-eq heq)
+split-at-dot [] rest (p ∷ ps) suf _ heq =
+  let hp : 46 ≡ p = head-eq_of_cons-eq heq in
+  let htail : rest ≡ ps ++ (46 ∷ suf) = tail-eq_of_cons-eq heq in
+  inr (ps, htail)
+split-at-dot (x ∷ xs) rest [] suf hl heq =
+  let hx : x ≡ 46 = head-eq_of_cons-eq heq in
+  absurd (grind only (hl.0, hx))
+split-at-dot (x ∷ xs) rest (p ∷ ps) suf hl heq =
+  let hxp : x ≡ p = head-eq_of_cons-eq heq in
+  let htail : xs ++ (46 ∷ rest) ≡ ps ++ (46 ∷ suf) = tail-eq_of_cons-eq heq in
+  elim (split-at-dot xs rest ps suf hl.1 htail) [
+    inl h ↦ inl (λ i. hxp i ∷ h.0 i, h.1)
+  | inr h ↦ inr h
+  ]
+
+pub last_of-of-dotted-no-dot : (ls : List (List ℕ)) (suf : List ℕ)
+  → Labels ls → AllOf (λ x. not (eqb x 46)) suf → dotted ls ≡ suf → last_of ls ≡ suf
+last_of-of-dotted-no-dot [] _ h _ _ = absurd h
+last_of-of-dotted-no-dot (l ∷ []) suf _ _ heq = heq
+last_of-of-dotted-no-dot (l ∷ m ∷ ms) suf _ hnodot heq =
+  absurd (no-dot-in-append l (dotted (m ∷ ms)) (subst (AllOf (λ x. not (eqb x 46))) (sym heq) hnodot))
+
+pub last_of-of-dotted-after-dot : (ls : List (List ℕ)) (pre suf : List ℕ)
+  → Labels ls → AllOf (λ x. not (eqb x 46)) suf → dotted ls ≡ pre ++ (46 ∷ suf) → last_of ls ≡ suf
+last_of-of-dotted-after-dot [] _ _ h _ _ = absurd h
+last_of-of-dotted-after-dot (l ∷ []) pre suf hl _ heq =
+  absurd (no-dot-in-append pre suf (subst (AllOf (λ x. not (eqb x 46))) heq (AllOf-not-dot-of-Label l hl)))
+last_of-of-dotted-after-dot (l ∷ m ∷ ms) pre suf h hnodot heq =
+  elim (split-at-dot l (dotted (m ∷ ms)) pre suf (AllOf-not-dot-of-Label l h.0) heq) [
+    inl eq ↦ last_of-of-dotted-no-dot (m ∷ ms) suf h.1 hnodot eq.1
+  | inr more ↦ last_of-of-dotted-after-dot (m ∷ ms) more.0 suf h.1 hnodot more.1
+  ]
+
+pub mk-Label-lowered : (l : List ℕ) (a b : ℕ)
+  → 0 < length l → length l ≤ 63
+  → AllOf is_ldh_lower (lowered l)
+  → get_elem? l 0 ≡ some a → (a ≡ 45 → ⊥)
+  → get_elem? l (length l - 1) ≡ some b → (b ≡ 45 → ⊥)
+  → Label (lowered l)
+mk-Label-lowered l a b hpos hle hall ha hna hb hnb =
+  let hlen = length-lowered l in
+  let h0 : (x : ℕ) → get_elem? (lowered l) 0 ≡ some x → not (eqb x 45) ≡ true = λ x hx.
+    let hga = get_elem?-lowered l 0 a ha in
+    let hxe : x ≡ lower a = grind only (sym hx ∙ hga) in
+    subst (λ z. not (eqb z 45) ≡ true) (sym hxe) (lower-ne-45 a hna) in
+  let hlast : (y : ℕ) → get_elem? (lowered l) (length (lowered l) - 1) ≡ some y → not (eqb y 45) ≡ true = λ y hy.
+    let hgb : get_elem? (lowered l) (length (lowered l) - 1) ≡ some (lower b) =
+      ap (λ n. get_elem? (lowered l) (n - 1)) hlen ∙ get_elem?-lowered l (length l - 1) b hb in
+    let hye : y ≡ lower b = grind only (sym hy ∙ hgb) in
+    subst (λ z. not (eqb z 45) ≡ true) (sym hye) (lower-ne-45 b hnb) in
+  mk-Label-from-list (lowered l) (omega (hlen, hpos)) (omega (hlen, hle)) hall h0 hlast
+
+pub last_of-from-ends_in_number : (nm : List ℕ) (start : ℕ) (labels : List (List ℕ))
+  → start ≤ length nm
+  → AllOf (λ x. not (eqb x 46)) (drop start nm)
+  → (0 < start → get_elem? nm (start - 1) ≡ some 46)
+  → Labels labels
+  → lowered nm ≡ dotted labels
+  → last_of labels ≡ lowered (drop start nm)
+last_of-from-ends_in_number nm start labels hle hnodot hdot hlabels heq =
+  let hnodot_low : AllOf (λ x. not (eqb x 46)) (lowered (drop start nm)) =
+    AllOf-lowered (λ x. not (eqb x 46)) (λ x. not (eqb x 46)) (drop start nm) lower-ne-46 hnodot in
+  let c : (start ≡ 0) ⊎ (0 < start) = omega in
+  elim c [
+    inl hs0 ↦
+      let hd0 : lowered (drop start nm) ≡ lowered nm = ap (λ s. lowered (drop s nm)) hs0 in
+      last_of-of-dotted-no-dot labels (lowered (drop start nm)) hlabels hnodot_low (sym heq ∙ sym hd0)
+  | inr hspos ↦
+      let h46 = hdot hspos in
+      let es : start ≡ (start - 1) + 1 = omega in
+      let htake : take start nm ≡ take (start - 1) nm ++ [ 46 ] =
+        ap (λ n. take n nm) es ∙ take_next nm (start - 1) h46 in
+      let hnm : nm ≡ take (start - 1) nm ++ (46 ∷ drop start nm) =
+        sym (take-append-drop start nm)
+        ∙ ap (λ t. t ++ drop start nm) htake
+        ∙ append_assoc (take (start - 1) nm) [ 46 ] (drop start nm) in
+      let hlow : lowered nm ≡ lowered (take (start - 1) nm) ++ (46 ∷ lowered (drop start nm)) =
+        ap lowered hnm ∙ lowered-append (take (start - 1) nm) (46 ∷ drop start nm) in
+      last_of-of-dotted-after-dot labels (lowered (take (start - 1) nm)) (lowered (drop start nm))
+        hlabels hnodot_low (sym heq ∙ hlow)
+  ]
+
+-- `looks_numeric` false lemmas.
+
+looks_numeric-49-false : (zs : List ℕ) (i b : ℕ)
+  → get_elem? zs i ≡ some b → is_digit b ≡ false → looks_numeric (49 ∷ zs) ≡ false
+looks_numeric-49-false [] _ _ hget _ = absurd (grind only hget)
+looks_numeric-49-false (u ∷ us) zero b hget hbad = grind (hget, hbad)
+looks_numeric-49-false (u ∷ us) (suc j) b hget hbad =
+  let ih = looks_numeric-49-false us j b hget hbad in
+  grind ih
+
+looks_numeric-0x-false : (zs : List ℕ) (i b : ℕ)
+  → get_elem? zs i ≡ some b → is_hexdig b ≡ false → looks_numeric (48 ∷ 120 ∷ zs) ≡ false
+looks_numeric-0x-false [] _ _ hget _ = absurd (grind only hget)
+looks_numeric-0x-false (u ∷ us) zero b hget hbad = grind (hget, hbad)
+looks_numeric-0x-false (u ∷ us) (suc j) b hget hbad =
+  let ih = looks_numeric-0x-false us j b hget hbad in
+  grind ih
+
+pub looks_numeric-false-no-hex : (xs : List ℕ) (k b : ℕ)
+  → get_elem? xs k ≡ some b → is_digit b ≡ false
+  → ((x z : ℕ) → get_elem? xs 0 ≡ some x → get_elem? xs 1 ≡ some z → (x ≡ 48) × (z ≡ 120) → ⊥)
+  → looks_numeric xs ≡ false
+looks_numeric-false-no-hex [] _ _ hget _ _ = absurd (grind only hget)
+looks_numeric-false-no-hex (x ∷ []) zero b hget hbad _ = grind (hget, hbad)
+looks_numeric-false-no-hex (x ∷ []) (suc _) _ hget _ _ = absurd (grind only hget)
+looks_numeric-false-no-hex (x ∷ z ∷ zs) zero b hget hbad hno =
+  let hx : x ≡ b = grind only hget in
+  let h0 : (x ≡ 48) × (z ≡ 120) → ⊥ = hno x z refl refl in
+  grind (hx, hbad, h0)
+looks_numeric-false-no-hex (x ∷ z ∷ zs) (suc zero) b hget hbad hno =
+  let hz : z ≡ b = grind only hget in
+  let h0 : (x ≡ 48) × (z ≡ 120) → ⊥ = hno x z refl refl in
+  grind (hz, hbad, h0)
+looks_numeric-false-no-hex (x ∷ z ∷ zs) (suc (suc j)) b hget hbad hno =
+  let h49 = looks_numeric-49-false zs j b hget hbad in
+  let h0 : (x ≡ 48) × (z ≡ 120) → ⊥ = hno x z refl refl in
+  grind (h49, h0)
+
+pub looks_numeric-false-bad-hex : (xs : List ℕ) (k b h c : ℕ)
+  → get_elem? xs k ≡ some b → is_digit b ≡ false
+  → 2 ≤ h → get_elem? xs h ≡ some c → is_hexdig c ≡ false
+  → looks_numeric xs ≡ false
+looks_numeric-false-bad-hex [] _ _ _ _ hget _ _ _ _ = absurd (grind only hget)
+looks_numeric-false-bad-hex (_ ∷ []) _ _ zero _ _ _ h2 _ _ = absurd (omega only h2)
+looks_numeric-false-bad-hex (_ ∷ []) _ _ (suc zero) _ _ _ h2 _ _ = absurd (omega only h2)
+looks_numeric-false-bad-hex (_ ∷ []) _ _ (suc (suc _)) _ _ _ _ hh _ = absurd (grind only hh)
+looks_numeric-false-bad-hex (x ∷ z ∷ zs) k b zero _ _ _ h2 _ _ = absurd (omega only h2)
+looks_numeric-false-bad-hex (x ∷ z ∷ zs) k b (suc zero) _ _ _ h2 _ _ = absurd (omega only h2)
+looks_numeric-false-bad-hex (x ∷ z ∷ zs) zero b (suc (suc j)) c hget hbad _ hh hbadh =
+  let h0x = looks_numeric-0x-false zs j c hh hbadh in
+  grind (hget, hbad, h0x)
+looks_numeric-false-bad-hex (x ∷ z ∷ zs) (suc zero) b (suc (suc j)) c hget hbad _ hh hbadh =
+  let h0x = looks_numeric-0x-false zs j c hh hbadh in
+  grind (hget, hbad, h0x)
+looks_numeric-false-bad-hex (x ∷ z ∷ zs) (suc (suc i)) b (suc (suc j)) c hget hbad _ hh hbadh =
+  let h49 = looks_numeric-49-false zs i b hget hbad in
+  let h0x = looks_numeric-0x-false zs j c hh hbadh in
+  grind (h49, h0x)
+
+-- `push_hex` and `hex_text` lemmas.
+
+pub bit_and_15 : (x : ℕ) → bit_and x 15 ≡ x % 16
+bit_and_15 x =
+  let s1 = bit_and_step x 15 in
+  let s2 = bit_and_step (x / 2) 7 in
+  let s3 = bit_and_step (x / 2 / 2) 3 in
+  let s4 = bit_and_step (x / 2 / 2 / 2) 1 in
+  let s5 = bit_and-zero (x / 2 / 2 / 2 / 2) in
+  grind (s1, s2, s3, s4, s5)
+
+pub shift4-div : (v shift : ℕ) → shift ≤ 12 → shift % 4 ≡ 0
+  → ((v / 2 ^ shift) / 16 ≡ v / 2 ^ (shift + 4))
+  × (v / 2 ^ shift ≡ (v / 2 ^ (shift + 4)) * 16 + (v / 2 ^ shift) % 16)
+shift4-div v shift hle hmod =
+  let c : (shift ≡ 0) ⊎ (shift ≡ 4) ⊎ (shift ≡ 8) ⊎ (shift ≡ 12) = omega in
+  elim c [
+    inl h0 ↦ grind only h0
+  | inr r1 ↦ elim r1 [
+      inl h4 ↦ grind only h4
+    | inr r2 ↦ elim r2 [
+        inl h8 ↦ grind only h8
+      | inr h12 ↦ grind only h12
+      ]
+    ]
+  ]
+
+pub hex_with-indep : (f g n : ℕ) → n < f → n < g → hex_with f n ≡ hex_with g n
+hex_with-indep zero _ _ hf _ = absurd (omega only hf)
+hex_with-indep (suc _) zero _ _ hg = absurd (omega only hg)
+hex_with-indep (suc f) (suc g) n hf hg =
+  let c : (n < 16) ⊎ (16 ≤ n) = omega in
+  elim c [
+    inl hlt ↦ grind only hlt
+  | inr hge ↦
+      let hltb : ltb n 16 ≡ false = grind only hge in
+      let ih : hex_with f (n / 16) ≡ hex_with g (n / 16) =
+        hex_with-indep f g (n / 16) (grind only (hf, hge)) (grind only (hg, hge)) in
+      grind only (hltb, ih)
+  ]
+
+pub hex_text-lt16 : (n : ℕ) → n < 16 → hex_text n ≡ [ hex_digit_text n ]
+hex_text-lt16 n h = grind only h
+
+pub hex_text-ge16 : (n : ℕ) → 16 ≤ n → hex_text n ≡ hex_text (n / 16) ++ [ hex_digit_text (n % 16) ]
+hex_text-ge16 n h =
+  let hltb : ltb n 16 ≡ false = grind only h in
+  let hdiv : hex_with n (n / 16) ≡ hex_text (n / 16) =
+    hex_with-indep n (suc (n / 16)) (n / 16) (grind only h) omega in
+  grind only (hltb, hdiv)
+
+pub hex_digits_at : (n : ℕ) → n < 16
+  → get_elem? (48 ∷ 49 ∷ 50 ∷ 51 ∷ 52 ∷ 53 ∷ 54 ∷ 55 ∷ 56 ∷ 57 ∷ 97 ∷ 98 ∷ 99 ∷ 100 ∷ 101 ∷ 102 ∷ []) n
+    ≡ some (hex_digit_text n)
+hex_digits_at zero _ = refl
+hex_digits_at (suc zero) _ = refl
+hex_digits_at (suc (suc zero)) _ = refl
+hex_digits_at (suc (suc (suc zero))) _ = refl
+hex_digits_at (suc (suc (suc (suc zero)))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc zero))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = refl
+hex_digits_at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))) h =
+  absurd (omega only h)
+
+-- `IPv6Text`, `zeros`, `longest_zeros`/`lz`, and `coloned` lemmas.
+
+pub zeros-snoc : (k : ℕ) → zeros (k + 1) ≡ zeros k ++ [ 0 ]
+zeros-snoc zero = refl
+zeros-snoc (suc k) =
+  let e : suc k + 1 ≡ suc (k + 1) = omega in
+  ap zeros e
+  ∙ ap (λ r. 0 ∷ r) (zeros-snoc k)
+
+pub longest_zeros-eq-lz : (xs : List ℕ) → length xs ≤ 8 → longest_zeros xs ≡ lz xs
+longest_zeros-eq-lz [] _ = refl
+longest_zeros-eq-lz (_ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+longest_zeros-eq-lz (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) h = absurd (omega only h)
+
+pub lz_go-zeros : (best run m : ℕ) → lz_go best run (zeros m) ≡ cond (ltb best (run + m)) (run + m) best
+lz_go-zeros best run zero = ap (λ x. cond (ltb best x) x best) omega
+lz_go-zeros best run (suc m) =
+  lz_go-zeros best (run + 1) m
+  ∙ ap (λ x. cond (ltb best x) x best) omega
+
+pub lz_go-append-after-nonzero : (best run : ℕ) (xs : List ℕ) (g : ℕ) (ys : List ℕ)
+  → (g ≡ 0 → ⊥)
+  → lz_go best run (xs ++ (g ∷ ys)) ≡ lz_go (lz_go best run xs) 0 ys
+lz_go-append-after-nonzero best run [] g ys hne =
+  let heq : eqb g 0 ≡ false = grind only hne in
+  grind only heq
+lz_go-append-after-nonzero best run (x ∷ xs) g ys hne =
+  let c : (x ≡ 0) ⊎ (x ≡ 0 → ⊥) = omega in
+  elim c [
+    inl hx0 ↦
+      let heq : eqb x 0 ≡ true = grind only hx0 in
+      grind only (heq, lz_go-append-after-nonzero best (run + 1) xs g ys hne)
+  | inr hxne ↦
+      let heq : eqb x 0 ≡ false = grind only hxne in
+      let b' = cond (ltb best run) run best in
+      grind only (heq, lz_go-append-after-nonzero b' 0 xs g ys hne)
+  ]
+
+pub lz-append-nonzero : (xs : List ℕ) (g : ℕ) → (g ≡ 0 → ⊥) → lz (xs ++ [ g ]) ≡ lz xs
+lz-append-nonzero xs g hne =
+  lz_go-append-after-nonzero 0 0 xs g [] hne ∙ grind
+
+pub lz-zeros : (m : ℕ) → lz (zeros m) ≡ m
+lz-zeros m = lz_go-zeros 0 0 m ∙ grind
+
+pub lz-append-zeros-after-nonzero : (xs : List ℕ) (g m : ℕ)
+  → (g ≡ 0 → ⊥)
+  → lz ((xs ++ [ g ]) ++ zeros m) ≡ cond (ltb (lz (xs ++ [ g ])) m) m (lz (xs ++ [ g ]))
+lz-append-zeros-after-nonzero xs g m hne =
+  ap lz (append_assoc xs [ g ] (zeros m))
+  ∙ lz_go-append-after-nonzero 0 0 xs g (zeros m) hne
+  ∙ lz_go-zeros (lz xs) 0 m
+  ∙ ap (λ b. cond (ltb b (0 + m)) (0 + m) b) (sym (lz-append-nonzero xs g hne))
+  ∙ grind
+
+pub has_elem_of_lt : (xs : List ℕ) (i : ℕ) → i < length xs → (x : ℕ) × (get_elem? xs i ≡ some x)
+has_elem_of_lt [] _ h = absurd (omega only h)
+has_elem_of_lt (x ∷ _) zero _ = (x, refl)
+has_elem_of_lt (_ ∷ xs) (suc i) h = has_elem_of_lt xs i omega
+
+pub lz-slice-append-zeros : (gs : List ℕ) (a i j : ℕ)
+  → a ≤ i → i ≤ j → j ≤ length gs
+  → slice gs i j ≡ zeros (j - i)
+  → (0 < i → get_elem? gs (i - 1) ≡ some 0 → ⊥)
+  → lz (slice gs a j) ≡ cond (ltb (lz (slice gs a i)) (j - i)) (j - i) (lz (slice gs a i))
+lz-slice-append-zeros gs a i j hai hij hj hz hprev =
+  let c : (a ≡ i) ⊎ (a < i) = omega in
+  elim c [
+    inl haeq ↦
+      let h1 : slice gs a i ≡ [] = ap (λ x. slice gs x i) haeq ∙ slice-empty gs i in
+      let h2 : slice gs a j ≡ zeros (j - i) = ap (λ x. slice gs x j) haeq ∙ hz in
+      let h0 : j - i ≡ cond (ltb 0 (j - i)) (j - i) 0 = grind in
+      ap lz h2 ∙ lz-zeros (j - i) ∙ h0 ∙ ap (λ l. cond (ltb (lz l) (j - i)) (j - i) (lz l)) (sym h1)
+  | inr halt ↦
+      let hg = has_elem_of_lt gs (i - 1) omega in
+      let g = hg.0 in
+      let hget = hg.1 in
+      let hne : g ≡ 0 → ⊥ = λ hg0. hprev omega (hget ∙ ap some hg0) in
+      let hsnoc : slice gs a i ≡ slice gs a (i - 1) ++ [ g ] =
+        slice-snoc gs a i g halt hget in
+      let hsplit : slice gs a j ≡ (slice gs a (i - 1) ++ [ g ]) ++ zeros (j - i) =
+        slice-split gs a i j hai hij
+        ∙ ap (λ l. l ++ slice gs i j) hsnoc
+        ∙ ap (λ r. (slice gs a (i - 1) ++ [ g ]) ++ r) hz in
+      ap lz hsplit
+      ∙ lz-append-zeros-after-nonzero (slice gs a (i - 1)) g (j - i) hne
+      ∙ ap (λ l. cond (ltb (lz l) (j - i)) (j - i) (lz l)) (sym hsnoc)
+  ]
+
+pub drop-StartsIn-nonzero : (gs : List ℕ) (m : ℕ)
+  → m ≤ length gs
+  → (m < length gs → get_elem? gs m ≡ some 0 → ⊥)
+  → StartsIn (λ g. not (eqb g 0)) (drop m gs)
+drop-StartsIn-nonzero gs m hle hne =
+  let c : (m ≡ length gs) ⊎ (m < length gs) = omega in
+  elim c [
+    inl heq ↦
+      let hnil : drop m gs ≡ [] = is_nil (drop m gs) (grind (length-drop, heq)) in
+      subst (StartsIn (λ g. not (eqb g 0))) (sym hnil) tt
+  | inr hlt ↦
+      let hg = has_elem_of_lt gs m hlt in
+      let g = hg.0 in
+      let hget = hg.1 in
+      let hcons : drop m gs ≡ g ∷ drop (m + 1) gs = drop_next gs m hget in
+      let hne_g : g ≡ 0 → ⊥ = λ hg0. hne hlt (hget ∙ ap some hg0) in
+      let hgnz : not (eqb g 0) ≡ true = grind only hne_g in
+      subst (StartsIn (λ x. not (eqb x 0))) (sym hcons) hgnz
+  ]
+
+pub take-last-nonzero : (gs : List ℕ) (m : ℕ)
+  → m ≤ length gs
+  → (0 < m → get_elem? gs (m - 1) ≡ some 0 → ⊥)
+  → (0 < length (take m gs) → (x : ℕ) → get_elem? (take m gs) (length (take m gs) - 1) ≡ some x → (x ≡ 0 → ⊥))
+take-last-nonzero gs m hle hne hpos x hx hx0 =
+  let hlen : length (take m gs) ≡ m = grind (length-take, hle) in
+  let hmpos : 0 < m = omega (hlen, hpos) in
+  let hx' : get_elem? (take m gs) (m - 1) ≡ some x =
+    ap (λ n. get_elem? (take m gs) (n - 1)) (sym hlen) ∙ hx in
+  let hget : get_elem? gs (m - 1) ≡ some 0 =
+    sym (at_take gs m (m - 1) omega) ∙ hx' ∙ ap some hx0 in
+  hne hmpos hget
+
+pub slice-three-way : (gs : List ℕ) (s len : ℕ)
+  → s + len ≤ length gs
+  → gs ≡ take s gs ++ (slice gs s (s + len) ++ drop (s + len) gs)
+slice-three-way gs s len hle =
+  let h1 : gs ≡ take (s + len) gs ++ drop (s + len) gs = sym (take-append-drop (s + len) gs) in
+  let h2 : take (s + len) gs ≡ take s gs ++ slice gs s (s + len) =
+    take-add s len gs ∙ ap (λ n. take s gs ++ take n (drop s gs)) omega in
+  h1 ∙ ap (λ t. t ++ drop (s + len) gs) h2 ∙ append_assoc (take s gs) (slice gs s (s + len)) (drop (s + len) gs)
+
+-- `hex_text` and `coloned` non-emptiness and last-byte-not-colon lemmas.
+
+pub hex_with-last-ne-58 : (f n : ℕ) → n < f
+  → (0 < length (hex_with f n)) × AllOf (λ x. not (eqb x 58)) (hex_with f n)
+hex_with-last-ne-58 zero _ hf = absurd (omega only hf)
+hex_with-last-ne-58 (suc f) n hf =
+  let c : (n < 16) ⊎ (16 ≤ n) = omega in
+  elim c [
+    inl hlt ↦
+      let hltb : ltb n 16 ≡ true = grind only hlt in
+      let hne : not (eqb (hex_digit_text n) 58) ≡ true = grind only hlt in
+      grind only (hltb, hne)
+  | inr hge ↦
+      let hltb : ltb n 16 ≡ false = grind only hge in
+      let ih = hex_with-last-ne-58 f (n / 16) (grind only (hf, hge)) in
+      let hne : not (eqb (hex_digit_text (n % 16)) 58) ≡ true = grind in
+      let hlen : 0 < length (hex_with f (n / 16) ++ [ hex_digit_text (n % 16) ]) =
+        grind (length-append, ih.0) in
+      let hall = AllOf-snoc (λ x. not (eqb x 58)) (hex_with f (n / 16)) (hex_digit_text (n % 16)) ih.1 hne in
+      grind only (hltb, hlen, hall)
+  ]
+
+pub hex_text-props : (n : ℕ) → (0 < length (hex_text n)) × AllOf (λ x. not (eqb x 58)) (hex_text n)
+hex_text-props n = hex_with-last-ne-58 (suc n) n omega
+
+pub coloned-snoc : (xs : List ℕ) (g : ℕ) → 0 < length xs
+  → coloned (xs ++ [ g ]) ≡ coloned xs ++ (58 ∷ hex_text g)
+coloned-snoc [] _ h = absurd (omega only h)
+coloned-snoc (x ∷ []) g _ = refl
+coloned-snoc (x ∷ y ∷ ys) g _ =
+  ap (λ r. hex_text x ++ (58 ∷ r)) (coloned-snoc (y ∷ ys) g omega)
+  ∙ sym (append_assoc (hex_text x) (58 ∷ coloned (y ∷ ys)) (58 ∷ hex_text g))
+
+pub drop-append-left : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+drop-append-left [] b = refl
+drop-append-left (_ ∷ xs) b = drop-append-left xs b
+
+pub get_elem?-append-last : (a b : List ℕ) (y : ℕ) → 0 < length b
+  → get_elem? (a ++ b) (length (a ++ b) - 1) ≡ some y
+  → get_elem? b (length b - 1) ≡ some y
+get_elem?-append-last a b y hb hy =
+  let idx_eq : length (a ++ b) - 1 ≡ length a + (length b - 1) =
+    omega (length-append a b, hb) in
+  let h2 : get_elem? (a ++ b) (length a + (length b - 1)) ≡ some y =
+    ap (get_elem? (a ++ b)) (sym idx_eq) ∙ hy in
+  ap (λ l. get_elem? l (length b - 1)) (sym (drop-append-left a b))
+  ∙ get_elem?-drop (a ++ b) (length a) (length b - 1) (omega (length-append a b, hb))
+  ∙ h2
+
+pub get_elem?-append-58-58 : (a : List ℕ) (y : ℕ)
+  → get_elem? (a ++ (58 ∷ 58 ∷ [])) (length (a ++ (58 ∷ 58 ∷ [])) - 1) ≡ some y
+  → y ≡ 58
+get_elem?-append-58-58 a y hy =
+  let h1 : get_elem? (58 ∷ 58 ∷ []) 1 ≡ some y =
+    get_elem?-append-last a (58 ∷ 58 ∷ []) y omega hy in
+  grind only h1
+
+pub coloned-props : (xs : List ℕ) → 0 < length xs
+  → (0 < length (coloned xs)) × ((y : ℕ) → get_elem? (coloned xs) (length (coloned xs) - 1) ≡ some y → (y ≡ 58 → ⊥))
+coloned-props [] h = absurd (omega only h)
+coloned-props (x ∷ []) _ =
+  let hp = hex_text-props x in
+  (hp.0, λ y hy heq. absurd (grind only (AllOf-get_elem? (λ z. not (eqb z 58)) (hex_text x) (length (hex_text x) - 1) y hp.1 hy, heq)))
+coloned-props (x ∷ y ∷ ys) _ =
+  let ih = coloned-props (y ∷ ys) omega in
+  let hlen : 0 < length (hex_text x ++ (58 ∷ coloned (y ∷ ys))) =
+    grind (length-append, ih.0) in
+  (hlen, λ z hz heq.
+    let p = hex_text x ++ [ 58 ] in
+    let q = coloned (y ∷ ys) in
+    let hsplit : hex_text x ++ (58 ∷ q) ≡ p ++ q = sym (append_assoc (hex_text x) [ 58 ] q) in
+    let hz' : get_elem? (p ++ q) (length (p ++ q) - 1) ≡ some z =
+      subst (λ l. get_elem? l (length l - 1) ≡ some z) hsplit hz in
+    let idx_eq : length (p ++ q) - 1 ≡ length p + (length q - 1) =
+      omega (length-append p q, ih.0) in
+    let h2 : get_elem? (p ++ q) (length p + (length q - 1)) ≡ some z =
+      ap (get_elem? (p ++ q)) (sym idx_eq) ∙ hz' in
+    let hget_q : get_elem? q (length q - 1) ≡ some z =
+      ap (λ l. get_elem? l (length q - 1)) (sym (drop-append-left p q))
+      ∙ get_elem?-drop (p ++ q) (length p) (length q - 1) (omega (length-append p q, ih.0))
+      ∙ h2 in
+    ih.1 z hget_q heq)
+
+-- Constructors for `IPv6Text` (uncompressed and compressed), bridging `lz` and `IPv6Text`'s local `rev`.
+
+pub mk-IPv6Text-plain : (text gs : List ℕ)
+  → Groups gs → lz gs < 2 → text ≡ coloned gs → IPv6Text text
+mk-IPv6Text-plain text gs hgs hlz heq =
+  let hlt : longest_zeros gs < 2 =
+    subst (λ n. n < 2) (sym (longest_zeros-eq-lz gs (omega hgs.0))) hlz in
+  (gs, hgs, inl (hlt, heq))
+
+pub mk-IPv6Text-compressed : (text gs pre post : List ℕ) (k : ℕ)
+  → Groups gs → 2 ≤ k → gs ≡ pre ++ (zeros k ++ post)
+  → lz pre < k → lz post ≤ k
+  → StartsIn (λ g. not (eqb g 0)) post
+  → (0 < length pre → (x : ℕ) → get_elem? pre (length pre - 1) ≡ some x → (x ≡ 0 → ⊥))
+  → text ≡ coloned pre ++ (58 ∷ (58 ∷ coloned post))
+  → IPv6Text text
+mk-IPv6Text-compressed text gs pre post k hgs hk hsplit hlz_pre hlz_post hpost hpre_last heq =
+  let hlen_z : length (zeros k) ≡ k = len-zeros k in
+  let hlen_all : length pre + (k + length post) ≡ 8 =
+    sym (ap (λ m. length pre + (m + length post)) hlen_z)
+    ∙ sym (ap (λ m. length pre + m) (length-append (zeros k) post))
+    ∙ sym (length-append pre (zeros k ++ post))
+    ∙ ap length (sym hsplit)
+    ∙ hgs.0 in
+  let hpre_lt : longest_zeros pre < k =
+    subst (λ n. n < k) (sym (longest_zeros-eq-lz pre (omega (hlen_all, hk)))) hlz_pre in
+  let hpost_le : longest_zeros post ≤ k =
+    subst (λ n. n ≤ k) (sym (longest_zeros-eq-lz post (omega (hlen_all, hk)))) hlz_post in
+  go pre (omega (hlen_all, hk)) hsplit hpre_lt hpost_le hpre_last heq
+  where
+    len-zeros : (m : ℕ) → length (zeros m) ≡ m
+    len-zeros zero = refl
+    len-zeros (suc m) = grind (len-zeros m)
+    go : (p : List ℕ) → length p ≤ 6
+      → gs ≡ p ++ (zeros k ++ post)
+      → longest_zeros p < k
+      → longest_zeros post ≤ k
+      → (0 < length p → (x : ℕ) → get_elem? p (length p - 1) ≡ some x → (x ≡ 0 → ⊥))
+      → text ≡ coloned p ++ (58 ∷ (58 ∷ coloned post))
+      → IPv6Text text
+    go [] _ hs hlt hple _ ht =
+      (gs, hgs, inr ([], post, k, hk, hs, hlt, hple, hpost, tt, ht))
+    go (a ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega a refl), ht))
+    go (a ∷ b ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ b ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega b refl), ht))
+    go (a ∷ b ∷ c ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ b ∷ c ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega c refl), ht))
+    go (a ∷ b ∷ c ∷ d ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega d refl), ht))
+    go (a ∷ b ∷ c ∷ d ∷ e ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ e ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega e refl), ht))
+    go (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) _ hs hlt hple hlast ht =
+      (gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega f refl), ht))
+    go (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) hle _ _ _ _ _ = absurd (omega only hle)
+
+pub mk-IPv6Text-plain-0 : (text gs : List ℕ)
+  (hgs : Groups gs) (hlz : lz gs < 2) (heq : text ≡ coloned gs)
+  → (mk-IPv6Text-plain text gs hgs hlz heq).0 ≡ gs
+unfolding mk-IPv6Text-plain
+mk-IPv6Text-plain-0 _ _ _ _ _ = refl
+
+pub mk-IPv6Text-compressed-0 : (text gs pre post : List ℕ) (k : ℕ)
+  (hgs : Groups gs) (hk : 2 ≤ k) (hsplit : gs ≡ pre ++ (zeros k ++ post))
+  (hlz_pre : lz pre < k) (hlz_post : lz post ≤ k)
+  (hpost : StartsIn (λ g. not (eqb g 0)) post)
+  (hpre_last : 0 < length pre → (x : ℕ) → get_elem? pre (length pre - 1) ≡ some x → (x ≡ 0 → ⊥))
+  (heq : text ≡ coloned pre ++ (58 ∷ (58 ∷ coloned post)))
+  → (h : IPv6Text text) × (h.0 ≡ gs)
+mk-IPv6Text-compressed-0 text gs pre post k hgs hk hsplit hlz_pre hlz_post hpost hpre_last heq =
+  let hlen_z : length (zeros k) ≡ k = len-zeros k in
+  let hlen_all : length pre + (k + length post) ≡ 8 =
+    sym (ap (λ m. length pre + (m + length post)) hlen_z)
+    ∙ sym (ap (λ m. length pre + m) (length-append (zeros k) post))
+    ∙ sym (length-append pre (zeros k ++ post))
+    ∙ ap length (sym hsplit)
+    ∙ hgs.0 in
+  let hpre_lt : longest_zeros pre < k =
+    subst (λ n. n < k) (sym (longest_zeros-eq-lz pre (omega (hlen_all, hk)))) hlz_pre in
+  let hpost_le : longest_zeros post ≤ k =
+    subst (λ n. n ≤ k) (sym (longest_zeros-eq-lz post (omega (hlen_all, hk)))) hlz_post in
+  go pre (omega (hlen_all, hk)) hsplit hpre_lt hpost_le hpre_last heq
+  where
+    len-zeros : (m : ℕ) → length (zeros m) ≡ m
+    len-zeros zero = refl
+    len-zeros (suc m) = grind (len-zeros m)
+    go : (p : List ℕ) → length p ≤ 6
+      → gs ≡ p ++ (zeros k ++ post)
+      → longest_zeros p < k
+      → longest_zeros post ≤ k
+      → (0 < length p → (x : ℕ) → get_elem? p (length p - 1) ≡ some x → (x ≡ 0 → ⊥))
+      → text ≡ coloned p ++ (58 ∷ (58 ∷ coloned post))
+      → (h : IPv6Text text) × (h.0 ≡ gs)
+    go [] _ hs hlt hple _ ht =
+      ((gs, hgs, inr ([], post, k, hk, hs, hlt, hple, hpost, tt, ht)), refl)
+    go (a ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega a refl), ht)), refl)
+    go (a ∷ b ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ b ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega b refl), ht)), refl)
+    go (a ∷ b ∷ c ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ b ∷ c ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega c refl), ht)), refl)
+    go (a ∷ b ∷ c ∷ d ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega d refl), ht)), refl)
+    go (a ∷ b ∷ c ∷ d ∷ e ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ e ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega e refl), ht)), refl)
+    go (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) _ hs hlt hple hlast ht =
+      ((gs, hgs, inr (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ [], post, k, hk, hs, hlt, hple, hpost, grind only (hlast omega f refl), ht)), refl)
+    go (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) hle _ _ _ _ _ = absurd (omega only hle)

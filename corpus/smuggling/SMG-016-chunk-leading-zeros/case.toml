@@ -1,0 +1,8 @@
+id     = "SMG-016"
+title  = "Chunk size with leading zeros"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_chunk"
+refs   = ["CWE-444", "SPEC §A5.6"]
+tags   = ["smuggling", "framing", "chunked"]
+source = 'POST / HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n00005\r\nhello\r\n0\r\n\r\n'

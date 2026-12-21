@@ -1,0 +1,102 @@
+-- Spec helpers for loop invariants.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Accepts use map_value, normalize, segment_ok
+from Rattle.safereq_core.specs.Canonical use decimal
+from Rattle.safereq_core.specs.Code use slice
+from Rattle.safereq_core.specs.Grammar use
+  CR, Chunk, LF, Param, chunked_word, cl_ok, content_length, dec_from, lowered, more_params,
+  param_text, query_text, same, transfer_encoding, values_named
+from Rattle.safereq_core.specs.Host use coloned, longest_zeros, zeros
+from native.List use drop, length, take
+from Prim.Native.Nat use ◌-◌, ◌<◌
+
+-- Each line followed by CRLF (without the trailing empty line).
+abbrev pub crlf_lines : List (List ℕ) → List ℕ
+crlf_lines [] = []
+crlf_lines (l ∷ ls) = l ++ (CR ∷ LF ∷ crlf_lines ls)
+
+-- The text of the chunks before the terminating `0` chunk.
+abbrev pub chunks_prefix : List Chunk → List ℕ
+chunks_prefix [] = []
+chunks_prefix ((size, ext, octets) ∷ cs) =
+  size ++ (ext ++ (CR ∷ LF ∷ (octets ++ (CR ∷ LF ∷ chunks_prefix cs))))
+
+-- The query text consumed before the current parameter (`?` if none yet, else `?p1&...&pn&`).
+abbrev pub query_prefix : List Param → List ℕ
+query_prefix [] = 63 ∷ []
+query_prefix (p ∷ ps) = query_text (some (p ∷ ps)) ++ [ 38 ]
+
+-- Relation between fields::check_fields' (length, chunked) state and the parsed fields so far.
+abbrev pub FramingState : Option ℕ → Bool → List (List ℕ × List ℕ) → Type 0
+FramingState len ch fs =
+  elim len [
+    none ↦ elim ch [
+      false ↦ (values_named content_length fs ≡ []) × (values_named transfer_encoding fs ≡ [])
+    | true ↦ (values_named content_length fs ≡ [])
+           × ((v : List ℕ) × (values_named transfer_encoding fs ≡ [ v ]) × (same (lowered v) chunked_word ≡ true))
+    ]
+  | some n ↦ (ch ≡ false)
+           × ((v : List ℕ) × (values_named content_length fs ≡ [ v ]) × (cl_ok v ≡ true) × (n ≡ dec_from 0 v))
+           × (values_named transfer_encoding fs ≡ [])
+  ]
+
+-- Prefix of an IPv4 address accumulated by `host::ipv4_is_strict` after `parts` octets and trailing dots.
+abbrev pub IPv4Prefix : ℕ → List ℕ → Type 0
+IPv4Prefix zero xs = xs ≡ []
+IPv4Prefix (suc zero) xs = (a : ℕ) × (a ≤ 255) × (xs ≡ decimal a ++ [ 46 ])
+IPv4Prefix (suc (suc zero)) xs =
+  (a b : ℕ) × (a ≤ 255) × (b ≤ 255) × (xs ≡ decimal a ++ (46 ∷ (decimal b ++ [ 46 ])))
+IPv4Prefix (suc (suc (suc zero))) xs =
+  (a b c : ℕ) × (a ≤ 255) × (b ≤ 255) × (c ≤ 255)
+  × (xs ≡ decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ [ 46 ])))))
+IPv4Prefix (suc (suc (suc (suc _)))) _ = Unit
+
+-- Transparent helper matching `Host.longest_zeros`'s inner loop, for induction and loop invariants.
+abbrev pub lz_go : ℕ → ℕ → List ℕ → ℕ
+lz_go best run [] = cond (ltb best run) run best
+lz_go best run (g ∷ hs) =
+  cond (eqb g 0) (lz_go best (run + 1) hs) (lz_go (cond (ltb best run) run best) 0 hs)
+
+abbrev pub lz : List ℕ → ℕ
+lz gs = lz_go 0 0 gs
+
+-- Canonical query parameters joined with `&` (matching `Target.CanonicalQuery`'s `joined`).
+abbrev pub joined_params : List Param → List ℕ
+joined_params [] = []
+joined_params (p ∷ ps) = param_text p ++ more_params ps
+
+-- Lowercased field names of a parsed field list (matching `fields::check_fields`'s `seen`).
+abbrev pub lowered_names : List (List ℕ × List ℕ) → List (List ℕ)
+lowered_names [] = []
+lowered_names ((n, _) ∷ fs) = lowered n ∷ lowered_names fs
+
+-- Every segment in the prefix is a non-empty valid segment (for `target::parse_path`).
+abbrev pub all_segments_ok : Bool → List (List ℕ) → Bool
+all_segments_ok compat [] = true
+all_segments_ok compat (s ∷ ss) = segment_ok compat s && all_segments_ok compat ss
+
+-- Query parameters with values normalized (matching `query_canonical` in `target::parse_query`).
+abbrev pub norm_params : List Param → List Param
+norm_params [] = []
+norm_params ((n, v) ∷ qs) = (n, map_value normalize v) ∷ norm_params qs
+
+-- Invariant state for `host::ipv6_groups`'s `'outer` loop relative to any `IPv6Text text`.
+abbrev pub IPv6ParseInv : List ℕ → List ℕ → Option ℕ → ℕ → ℕ → List ℕ → Type 0
+IPv6ParseInv text groups dbl n i gs =
+  ((longest_zeros gs < 2) → (text ≡ coloned gs)
+   → (dbl ≡ none) × (n < 8) × (take n groups ≡ take n gs) × (drop i text ≡ coloned (drop n gs)))
+  × ((pre post : List ℕ) → (k : ℕ) → 2 ≤ k → gs ≡ pre ++ (zeros k ++ post)
+     → text ≡ coloned pre ++ (58 ∷ (58 ∷ coloned post))
+     → elim dbl [
+         none ↦ (n < length pre) × (take n groups ≡ take n pre)
+              × (drop i text ≡ coloned (drop n pre) ++ (58 ∷ (58 ∷ coloned post)))
+       | some at ↦ (at ≡ length pre) × (at ≤ n) × (n - at < length post)
+                 × (take at groups ≡ pre)
+                 × (slice groups at n ≡ take (n - at) post)
+                 × (drop i text ≡ coloned (drop (n - at) post))
+       ])

@@ -1,0 +1,9 @@
+# Differential harness targets (loopback ports matching harness/compose.yaml).
+targets = [
+  "nginx=127.0.0.1:18101",
+  "envoy=127.0.0.1:18102",
+  "haproxy=127.0.0.1:18103",
+  "traefik=127.0.0.1:18104",
+  "caddy=127.0.0.1:18105",
+  "sanitizer=127.0.0.1:18106",
+]

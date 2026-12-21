@@ -1,0 +1,123 @@
+//! Pure mediation of a checked request. Construct a Policy once, then pass decide
+//! the current Unix time in seconds. Serialize only a Forward decision’s view.
+
+#![dialect(Rattle)]
+#![targets("x86_64-linux")]
+
+mod access;
+mod codec;
+mod json;
+mod lex;
+mod number;
+mod sha;
+mod token;
+
+use safereq_core::RequestView;
+
+pub use sha::{hmac_sha256, sha256};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DenyReason {
+    NoRule,
+    MissingToken,
+    BadToken,
+    Expired,
+    Forbidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub enum Decision {
+    Forward { view: RequestView },
+    Deny { status: u16, reason: DenyReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub enum Requirement {
+    Public,
+    Token { aud: Vec<u8>, roles: Vec<Vec<u8>> },
+}
+
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub struct Rule {
+    /// Exact, case-sensitive method names.
+    pub methods: Vec<Vec<u8>>,
+    /// Whole decoded path segments, with an empty list matching every path.
+    pub prefix: Vec<Vec<u8>>,
+    pub requirement: Requirement,
+}
+
+#[derive(Drop)]
+pub struct Policy {
+    rules: Vec<Rule>,
+    key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PolicyError {
+    ShortKey,
+}
+
+ghost { use Rattle.safereq_mediation.specs.Access as access_spec };
+
+impl Policy {
+    /// Rules are checked in order. HS256 requires at least 32 key octets.
+    #[total]
+    pub fn new(rules: Vec<Rule>, key: Vec<u8>) -> Result<Policy, PolicyError>
+        ensures {
+            elim result [
+                Ok p ↦ access_spec.PolicyOk p × (p.rules ≡ rules) × (p.key ≡ key)
+              | Err e ↦ (length key < 32) × (e ≡ types.PolicyError.ShortKey)
+            ]
+        }
+    {
+        if key.len() < 32 {
+            Err(PolicyError::ShortKey)
+        } else {
+            Ok(Policy { rules, key })
+        }
+    }
+}
+
+/// Apply exactly the first matching rule. Forward only serialize(&view)
+/// of the returned view, never the incoming canonical bytes.
+#[total]
+pub fn decide(view: &RequestView, policy: &Policy, now: u64) -> Decision
+    ensures {
+        elim result [
+            types.Decision.Forward v ↦ access_spec.Allowed policy.now view.now now
+                × (v ≡ access_spec.strip_authorization view.now)
+          | types.Decision.Deny status reason ↦ (access_spec.Allowed policy.now view.now now → ⊥)
+                × (access_spec.refusal policy.now view.now now ≡ Some reason)
+                × (status ≡ access_spec.status reason)
+        ]
+    }
+{
+    let rule = access::first(view, &policy.rules);
+    match access::reason(&policy.key, now, view, rule) {
+        None => Decision::Forward {
+            view: access::strip_authorization(view),
+        },
+        Some(reason) => Decision::Deny {
+            status: access::status(reason),
+            reason,
+        },
+    }
+}
+
+impl DenyReason {
+    #[total]
+    pub fn code(self) -> &'static str
+        ensures { result.now ≡ access_spec.code self }
+    {
+        match self {
+            DenyReason::NoRule => "no_rule",
+            DenyReason::MissingToken => "missing_token",
+            DenyReason::BadToken => "bad_token",
+            DenyReason::Expired => "expired",
+            DenyReason::Forbidden => "forbidden",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

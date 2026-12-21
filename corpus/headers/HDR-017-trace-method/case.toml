@@ -1,0 +1,8 @@
+id     = "HDR-017"
+title  = "TRACE method rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "method_not_allowed"
+refs   = ["RFC 9110 §9.3.8", "SPEC §A3"]
+tags   = ["headers", "request-line", "method"]
+source = 'TRACE / HTTP/1.1\r\nHost: example.com\r\n\r\n'

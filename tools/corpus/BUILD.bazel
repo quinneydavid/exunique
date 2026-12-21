@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+rattle_binary(
+    name = "corpus",
+    deps = [
+        "//core:safereq_core",
+        "//tools/support:safereq_support",
+        "//tools/corpus/runner:corpus_runner",
+        "@rattle//library/std",
+    ],
+)
+
+# Every Part D case, in each mode it names, plus the §D6 idempotence check.
+sh_test(
+    name = "corpus_test",
+    size = "small",
+    srcs = ["corpus_test.sh"],
+    args = ["$(rootpath :corpus)"],
+    data = [
+        ":corpus",
+        "//corpus",
+    ],
+)

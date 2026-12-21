@@ -1,0 +1,104 @@
+-- Lemmas for proving view::push_decimal and view::serialize against Canonical.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, take_next
+from Rattle.safereq_core.specs.Canonical use crlf, decimal, decimal_with, field_lines
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append, set, take, take-set_of_le
+from std.Bool use false
+from std.List use List, [], append_assoc, reverse, reverse-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub decimal_with-indep : (f g n : ℕ) → n < f → n < g → decimal_with f n ≡ decimal_with g n
+decimal_with-indep zero _ _ hf _ = absurd (omega only hf)
+decimal_with-indep (suc _) zero _ _ hg = absurd (omega only hg)
+decimal_with-indep (suc f) (suc g) n hf hg =
+  let c : (n < 10) ⊎ (10 ≤ n) = omega in
+  elim c [
+    inl hlt ↦ grind only hlt
+  | inr hge ↦
+      let hltb : ltb n 10 ≡ false = grind only hge in
+      let ih : decimal_with f (n / 10) ≡ decimal_with g (n / 10) =
+        decimal_with-indep f g (n / 10) (grind only (hf, hge)) (grind only (hg, hge)) in
+      grind only (hltb, ih)
+  ]
+
+pub decimal-lt10 : (n : ℕ) → n < 10 → decimal n ≡ [ 48 + n ]
+decimal-lt10 n h = grind only h
+
+pub decimal-ge10 : (n : ℕ) → 10 ≤ n → decimal n ≡ decimal (n / 10) ++ [ 48 + n % 10 ]
+decimal-ge10 n h =
+  let hltb : ltb n 10 ≡ false = grind only h in
+  let hdiv : decimal_with n (n / 10) ≡ decimal (n / 10) =
+    decimal_with-indep n (suc (n / 10)) (n / 10) (grind only h) omega in
+  grind only (hltb, hdiv)
+
+pub take-set-next : (xs : List ℕ) (i v : ℕ) → i < length xs
+  → take (i + 1) (set xs i v) ≡ take i xs ++ [ v ]
+take-set-next xs i v h =
+  take_next (set xs i v) i (at_set_same xs i v h)
+  ∙ ap (λ t. t ++ [ v ]) (take-set_of_le i xs i v omega)
+
+pub reverse-take-set-next : (xs : List ℕ) (i v : ℕ) → i < length xs
+  → reverse (take (i + 1) (set xs i v)) ≡ v ∷ reverse (take i xs)
+reverse-take-set-next xs i v h =
+  ap reverse (take-set-next xs i v h)
+  ∙ reverse-append (take i xs) [ v ]
+
+pub reverse-take-next : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ some v
+  → reverse (take (i + 1) xs) ≡ v ∷ reverse (take i xs)
+reverse-take-next xs i v h =
+  ap reverse (take_next xs i h)
+  ∙ reverse-append (take i xs) [ v ]
+
+pub push_decimal-step : (n : ℕ) (xs : List ℕ) (i : ℕ) → 10 ≤ n → i < length xs
+  → decimal (n / 10) ++ reverse (take (i + 1) (set xs i (48 + n % 10)))
+    ≡ decimal n ++ reverse (take i xs)
+push_decimal-step n xs i hge hi =
+  ap (λ r. decimal (n / 10) ++ r) (reverse-take-set-next xs i (48 + n % 10) hi)
+  ∙ sym (append_assoc (decimal (n / 10)) [ 48 + n % 10 ] (reverse (take i xs)))
+  ∙ ap (λ d. d ++ reverse (take i xs)) (sym (decimal-ge10 n hge))
+
+pub push_decimal-done : (n : ℕ) (xs : List ℕ) (i : ℕ) → n < 10 → i < length xs
+  → reverse (take (i + 1) (set xs i (48 + n % 10)))
+    ≡ decimal n ++ reverse (take i xs)
+push_decimal-done n xs i hlt hi =
+  reverse-take-set-next xs i (48 + n % 10) hi
+  ∙ ap (λ d. d ∷ reverse (take i xs)) (grind only hlt)
+  ∙ ap (λ l. l ++ reverse (take i xs)) (sym (decimal-lt10 n hlt))
+
+pub field_lines-append : (a b : List (List ℕ × List ℕ))
+  → field_lines (a ++ b) ≡ field_lines a ++ field_lines b
+field_lines-append [] b = refl
+field_lines-append ((name, value) ∷ fs) b =
+  grind (append_assoc, field_lines-append fs b)
+
+pub decimal-len-lt10 : (n : ℕ) → n < 10 → length (decimal n) ≡ 1
+decimal-len-lt10 n h = ap length (decimal-lt10 n h)
+
+pub decimal-len-ge10 : (n : ℕ) → 10 ≤ n → length (decimal n) ≡ length (decimal (n / 10)) + 1
+decimal-len-ge10 n h = ap length (decimal-ge10 n h) ∙ length-append (decimal (n / 10)) [ 48 + n % 10 ]
+
+pub decimal-len-ge1 : (n : ℕ) → 1 ≤ length (decimal n)
+decimal-len-ge1 n =
+  let c : (n < 10) ⊎ (10 ≤ n) = omega in
+  elim c [
+    inl hlt ↦ omega (decimal-len-lt10 n hlt)
+  | inr hge ↦ omega (decimal-len-ge10 n hge)
+  ]
+
+pub decimal-len-bound : (k n : ℕ) → n < 10 ^ k → 1 ≤ k → length (decimal n) ≤ k
+decimal-len-bound zero _ _ h1 = absurd (omega only h1)
+decimal-len-bound (suc zero) n hlt _ = omega (decimal-len-lt10 n (omega hlt))
+decimal-len-bound (suc (suc k)) n hlt _ =
+  let c : (n < 10) ⊎ (10 ≤ n) = omega in
+  elim c [
+    inl h10 ↦ omega (decimal-len-lt10 n h10)
+  | inr hge ↦
+      let ih = decimal-len-bound (suc k) (n / 10) (omega hlt) omega in
+      omega (ih, decimal-len-ge10 n hge)
+  ]
+
+pub decimal-len-le-20 : (n : ℕ) → n < 2 ^ 64 → length (decimal n) ≤ 20
+decimal-len-le-20 n h = decimal-len-bound 20 n (omega h) omega

@@ -1,0 +1,293 @@
+//! Compact JWS, HS256 only. Verify the original encoded signing input.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Token as model };
+
+use crate::codec::{append, decode};
+use crate::hmac_sha256;
+use crate::json::{json, lookup, Doc, Entry, Value};
+use crate::number::date;
+
+#[derive(Drop, Clone)]
+pub(crate) enum Parts {
+    Head(Vec<u8>),
+    Payload(Vec<u8>, Vec<u8>),
+    Signature(Vec<u8>, Vec<u8>, Vec<u8>),
+    Malformed,
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Verified {
+    Claims(Vec<Entry>),
+    Bad,
+    Expired,
+}
+
+/// Lengths are public. Use bitwise AND so every pair is compared.
+#[total]
+pub(crate) fn signature(xs: &[u8], ys: &[u8]) -> bool
+    ensures { result ≡ model.signature xs.now ys.now }
+{
+    if xs.len() != 32 || ys.len() != 32 {
+        return false;
+    }
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < 32 {
+        ok = ok & (xs[i] == ys[i]);
+        i += 1;
+    }
+    ok
+}
+
+#[total]
+fn part(st: Parts, b: u8) -> Parts
+    ensures { result ≡ model.part st b }
+{
+    match st {
+        Parts::Head(h) => {
+            if b == b'.' {
+                Parts::Payload(h, vec![])
+            } else {
+                Parts::Head(append(h, b))
+            }
+        }
+        Parts::Payload(a, p) => {
+            if b == b'.' {
+                Parts::Signature(a, p, vec![])
+            } else {
+                Parts::Payload(a, append(p, b))
+            }
+        }
+        Parts::Signature(x, y, z) => {
+            if b == b'.' {
+                Parts::Malformed
+            } else {
+                Parts::Signature(x, y, append(z, b))
+            }
+        }
+        Parts::Malformed => Parts::Malformed,
+    }
+}
+
+#[total]
+fn split(xs: &[u8]) -> Parts
+    ensures { result ≡ model.split xs.now }
+{
+    let mut st = Parts::Head(vec![]);
+    for &x in xs {
+        st = part(st, x);
+    }
+    st
+}
+
+#[total]
+fn object(d: Doc) -> Option<Vec<Entry>>
+    ensures { result ≡ model.object d }
+{
+    match d {
+        Doc::Object(ms) => Some(ms),
+        Doc::Scalar(_) => None,
+    }
+}
+
+#[total]
+fn members(d: Option<Doc>) -> Option<Vec<Entry>>
+    ensures { result ≡ model.members d }
+{
+    match d {
+        Some(v) => object(v),
+        None => None,
+    }
+}
+
+#[total]
+fn parse(d: Option<Vec<u8>>) -> Option<Vec<Entry>>
+    ensures { result ≡ model.parse d }
+{
+    match d {
+        Some(xs) => members(json(&xs)),
+        None => None,
+    }
+}
+
+#[total]
+fn algorithm(v: Value) -> bool
+    ensures { result ≡ model.algorithm v }
+{
+    match v {
+        Value::Text(t) => t.as_slice() == b"HS256",
+        Value::Strings(_) => false,
+        Value::Number(_) => false,
+        Value::Other => false,
+    }
+}
+
+#[total]
+fn alg(v: Option<Value>) -> bool
+    ensures { result ≡ model.alg v }
+{
+    match v {
+        Some(x) => algorithm(x),
+        None => false,
+    }
+}
+
+#[total]
+fn jwt(xs: &[u8]) -> bool
+    ensures { result ≡ model.jwt xs.now }
+{
+    safereq_core::eq_ignore_case(xs, b"JWT")
+}
+
+#[total]
+fn media(v: Value) -> bool
+    ensures { result ≡ model.media v }
+{
+    match v {
+        Value::Text(t) => jwt(&t),
+        Value::Strings(_) => false,
+        Value::Number(_) => false,
+        Value::Other => false,
+    }
+}
+
+#[total]
+fn typ(count: usize, v: Option<Value>) -> bool
+    ensures { result ≡ model.typ count v }
+{
+    match v {
+        None => count == 1,
+        Some(x) => count == 2 && media(x),
+    }
+}
+
+#[total]
+fn header(d: Option<Vec<Entry>>) -> bool
+    ensures { result ≡ model.header d }
+{
+    match d {
+        None => false,
+        Some(ms) => (alg(lookup(b"alg", &ms)) && typ(ms.len(), lookup(b"typ", &ms))),
+    }
+}
+
+#[total]
+fn number(v: Value) -> Option<u64>
+    ensures { result ≡ model.number v }
+{
+    match v {
+        Value::Text(_) => None,
+        Value::Strings(_) => None,
+        Value::Number(n) => date(&n),
+        Value::Other => None,
+    }
+}
+
+#[total]
+fn expiry(v: Option<Value>) -> Option<u64>
+    ensures { result ≡ model.expiry v }
+{
+    match v {
+        None => None,
+        Some(x) => number(x),
+    }
+}
+
+#[total]
+fn start(v: Option<Value>) -> Option<u64>
+    ensures { result ≡ model.start v }
+{
+    match v {
+        None => Some(0),
+        Some(x) => number(x),
+    }
+}
+
+#[total]
+fn window(now: u64, ms: Vec<Entry>, exp: u64, nbf: Option<u64>) -> Verified
+    ensures { result ≡ model.window now ms exp nbf }
+{
+    match nbf {
+        None => Verified::Bad,
+        Some(n) => {
+            if (n <= now) && (now < exp) {
+                Verified::Claims(ms)
+            } else {
+                Verified::Expired
+            }
+        }
+    }
+}
+
+#[total]
+fn check_dates(now: u64, ms: Vec<Entry>, exp: Option<u64>, nbf: Option<u64>) -> Verified
+    ensures { result ≡ model.check_dates now ms exp nbf }
+{
+    match exp {
+        None => Verified::Bad,
+        Some(e) => window(now, ms, e, nbf),
+    }
+}
+
+#[total]
+fn dates(now: u64, ms: Vec<Entry>) -> Verified
+    ensures { result ≡ model.dates now ms }
+{
+    let exp = expiry(lookup(b"exp", &ms));
+    let nbf = start(lookup(b"nbf", &ms));
+    check_dates(now, ms, exp, nbf)
+}
+
+#[total]
+fn payload(now: u64, d: Option<Vec<Entry>>) -> Verified
+    ensures { result ≡ model.payload now d }
+{
+    match d {
+        None => Verified::Bad,
+        Some(ms) => dates(now, ms),
+    }
+}
+
+#[total]
+fn signing_input(h: Vec<u8>, p: &[u8]) -> Vec<u8>
+    ensures { result ≡ model.signing_input h p.now }
+{
+    let mut input = h;
+    input.push(b'.');
+    input.extend_from_slice(p);
+    input
+}
+
+#[total]
+fn signed(key: &[u8], input: Vec<u8>, mac: Option<Vec<u8>>) -> bool
+    ensures { result ≡ model.signed key.now input mac }
+{
+    match mac {
+        None => false,
+        Some(sig) => signature(&sig, &hmac_sha256(key, &input)),
+    }
+}
+
+#[total]
+fn authenticate(key: &[u8], now: u64, h: Vec<u8>, p: Vec<u8>, sig: Vec<u8>) -> Verified
+    ensures { result ≡ model.authenticate key.now now h p sig }
+{
+    if header(parse(decode(&h))) && signed(key, signing_input(h, &p), decode(&sig)) {
+        payload(now, parse(decode(&p)))
+    } else {
+        Verified::Bad
+    }
+}
+
+#[total]
+pub(crate) fn verify(key: &[u8], now: u64, token: &[u8]) -> Verified
+    ensures { result ≡ model.verify key.now now token.now }
+{
+    match split(token) {
+        Parts::Head(_) => Verified::Bad,
+        Parts::Payload(_, _) => Verified::Bad,
+        Parts::Signature(h, p, s) => authenticate(key, now, h, p, s),
+        Parts::Malformed => Verified::Bad,
+    }
+}

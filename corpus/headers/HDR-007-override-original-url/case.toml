@@ -1,0 +1,8 @@
+id     = "HDR-007"
+title  = "X-Original-URL override header rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "override_header"
+refs   = ["SPEC §A5.7"]
+tags   = ["headers", "override", "bypass"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nX-Original-URL: /admin\r\n\r\n'

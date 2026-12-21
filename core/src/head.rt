@@ -1,0 +1,219 @@
+//! The head's line structure (SPEC.md §A2, §A3, §A5.1) and the request line (§A3, §A4).
+
+#![dialect(Rattle)]
+
+ghost { from Rattle.safereq_core.specs.Accepts use http_scheme, HostValue, LinesFit, map_list, member, normalize, path_ok, path_view, query_canonical, query_ok, query_view };
+ghost { from native.List use get_elem?, drop };
+ghost { from Rattle.safereq_core.specs.Grammar use Head, AllOf, Form as GForm, RequestLine as GRequestLine, Target as GTarget, slashed };
+ghost { from Rattle.safereq_core.specs.Code use compat_of, line_text, line_texts, slice };
+ghost { from Rattle.safereq_core.specs.Target use CanonicalPath, CanonicalQuery };
+
+use crate::chars::{is_other_whitespace, is_tchar, CR, LF, SP};
+use crate::profile::{Limits, Profile};
+use crate::reason::Reason;
+use crate::target::{self, Target};
+use crate::{fail, Fail};
+
+/// One line of the head: `input[start..end]`, without its CRLF.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Drop)]
+pub struct Lines {
+    pub request_line: Line,
+    pub fields: Vec<Line>,
+    /// The first octet after the empty line that ends the head.
+    pub body_start: usize,
+    /// Where the empty line that ends the head starts.
+    pub head_end: usize,
+}
+
+/// Splits the head into CRLF-terminated lines, up to the first empty line.
+#[total]
+pub fn lex(input: &[u8], limits: &Limits) -> Result<Lines, Fail>
+    ensures {
+        elim result [
+            Err f ↦ ((rl : List ℕ) → (fls : List (List ℕ)) → (rest : List ℕ)
+                  → Head input.now rl fls rest
+                  → LinesFit limits.now rl fls → ⊥)
+                  × ((more rl : List ℕ) (fls : List (List ℕ)) (rest : List ℕ)
+                     → Head (input.now ++ more) rl fls rest
+                     → LinesFit limits.now rl fls → f.offset ≡ length input.now)
+          | Ok ls ↦ (ls.request_line.start ≤ ls.request_line.end)
+                  × (ls.request_line.end ≤ length input.now)
+                  × (ls.body_start ≤ length input.now)
+                  × ((idx : ℕ) → elim (get_elem? ls.fields idx) [ None ↦ ⊤ | Some l ↦ (l.start < l.end) × (l.end ≤ length input.now) ])
+                  × Head input.now (line_text input.now ls.request_line) (line_texts input.now ls.fields) (drop ls.body_start input.now)
+                  × LinesFit limits.now (line_text input.now ls.request_line) (line_texts input.now ls.fields)
+        ]
+    }
+{
+    if input.is_empty() {
+        return fail(Reason::IncompleteHead, 0);
+    }
+    if input[0] == CR || input[0] == LF {
+        return fail(Reason::LeadingWhitespace, 0);
+    }
+    let mut pos = 0;
+    let mut request_line = Line { start: 0, end: 0 };
+    let mut fields: Vec<Line> = Vec::new();
+    let mut header_bytes: usize = 0;
+    let mut first = true;
+    'lines: loop {
+        let start = pos;
+        let (max, too_long) = if first {
+            (limits.max_request_line, Reason::RequestLineTooLong)
+        } else {
+            (limits.max_field_line, Reason::FieldLineTooLong)
+        };
+        let end = line_end(input, start, max, too_long)?;
+        if first {
+            request_line = Line { start, end };
+            first = false;
+        } else if end == start {
+            return Ok(Lines { request_line, fields, body_start: end + 2, head_end: start });
+        } else {
+            if fields.len() >= limits.max_header_count {
+                return fail(Reason::TooManyHeaders, start);
+            }
+            header_bytes += end - start + 2;
+            if header_bytes > limits.max_header_bytes {
+                return fail(Reason::HeadersTooLarge, start);
+            }
+            fields.push(Line { start, end });
+        }
+        pos = end + 2;
+    }
+}
+
+/// The index of the CR of the CRLF that ends the line starting at `start`.
+/// A failure excludes every completion unless it points at the buffer end.
+/// With an empty suffix it always excludes a complete, fitting line.
+#[total]
+fn line_end(input: &[u8], start: usize, max: usize, too_long: Reason) -> Result<usize, Fail>
+    requires { start ≤ length input.now }
+    ensures {
+        elim result [
+            Err f ↦ (more : List ℕ) → (f.offset ≡ length input.now → more ≡ [])
+                  → (l : List ℕ) → (rest : List ℕ)
+                  → drop start (input.now ++ more) ≡ l ++ (13 ∷ 10 ∷ rest)
+                  → AllOf (λ x. not (eqb x 13 || eqb x 10)) l
+                  → length l ≤ max → ⊥
+          | Ok end ↦ (start ≤ end) × (end + 2 ≤ length input.now) × (end - start ≤ max)
+                   × AllOf (λ x. not (eqb x 13 || eqb x 10)) (slice input.now start end)
+                   × (get_elem? input.now end ≡ Some 13) × (get_elem? input.now (end + 1) ≡ Some 10)
+        ]
+    }
+{
+    let mut i = start;
+    loop {
+        if i >= input.len() {
+            return fail(Reason::IncompleteHead, input.len());
+        }
+        let b = input[i];
+        if b == LF {
+            return fail(Reason::BareLf, i);
+        }
+        if b == CR {
+            if i + 1 >= input.len() {
+                return fail(Reason::IncompleteHead, input.len());
+            }
+            if input[i + 1] != LF {
+                return fail(Reason::BareCr, i);
+            }
+            return Ok(i);
+        }
+        if i - start >= max {
+            return fail(too_long, i);
+        }
+        i += 1;
+    }
+}
+
+#[derive(Drop)]
+pub struct RequestLine {
+    pub method: Vec<u8>,
+    pub target: Target,
+}
+
+/// §A3: `method SP request-target SP HTTP-version`.
+#[total]
+pub fn request_line(input: &[u8], line: Line, profile: &Profile) -> Result<RequestLine, Fail>
+    requires { (line.start ≤ line.end) × (line.end ≤ length input.now) }
+    ensures {
+        elim result [
+            Err _ ↦ (method : List ℕ) → (g : GTarget)
+                  → GRequestLine (compat_of profile.now) (line_text input.now line) method g
+                  → member method profile.now.allowed_methods ≡ true
+                  → path_ok (compat_of profile.now) g.segments ≡ true
+                  → leb (length g.segments) profile.now.limits.max_path_segments ≡ true
+                  → query_ok (compat_of profile.now) profile.now.limits.max_query_params g.query ≡ true
+                  → elim g.form [ GForm.origin ↦ ⊤ | GForm.absolute scheme auth ↦ (http_scheme scheme ≡ true) × (n : List ℕ) × (c : List ℕ) × HostValue auth n c ]
+                  → ⊥
+          | Ok rl ↦ (g : GTarget)
+              × elim rl.target.form [
+                  types.target-Form.Origin ↦ g.form ≡ GForm.origin
+                | types.target-Form.Absolute authority_start authority_end ↦
+                    (authority_start ≤ authority_end) × (authority_end ≤ length input.now)
+                    × ((scheme : List ℕ) × (g.form ≡ GForm.absolute scheme (slice input.now authority_start authority_end)) × (http_scheme scheme ≡ true))
+              ]
+              × GRequestLine (compat_of profile.now) (line_text input.now line) rl.method g
+              × (member rl.method profile.now.allowed_methods ≡ true)
+              × (path_ok (compat_of profile.now) g.segments ≡ true)
+              × (leb (length g.segments) profile.now.limits.max_path_segments ≡ true)
+              × (query_ok (compat_of profile.now) profile.now.limits.max_query_params g.query ≡ true)
+              × (rl.target.path ≡ path_view g.segments)
+              × (rl.target.path_raw ≡ slashed (map_list normalize g.segments))
+              × (rl.target.query ≡ query_view g.query)
+              × (rl.target.query_raw ≡ query_canonical g.query)
+              × CanonicalPath (compat_of profile.now) rl.target.path_raw
+              × elim rl.target.query_raw [ None ↦ ⊤ | Some q ↦ CanonicalQuery (compat_of profile.now) q ]
+        ]
+    }
+{
+    let (s, e) = (line.start, line.end);
+    let mut i = s;
+    while i < e && input[i] != SP {
+        if !is_tchar(input[i]) {
+            return fail(Reason::BadRequestLine, i);
+        }
+        i += 1;
+    }
+    if i == s {
+        return fail(Reason::BadRequestLine, s);
+    }
+    if i == e {
+        return fail(Reason::BadRequestLine, e);
+    }
+    let method = &input[s..i];
+    if !profile.method_allowed(method) {
+        return fail(Reason::MethodNotAllowed, s);
+    }
+    let t0 = i + 1;
+    let mut j = t0;
+    while j < e && input[j] != SP {
+        j += 1;
+    }
+    if j == t0 {
+        return fail(Reason::BadRequestLine, t0);
+    }
+    if j == e {
+        return fail(Reason::BadRequestLine, e);
+    }
+    let target = target::parse(input, t0, j, profile)?;
+    let v0 = j + 1;
+    let mut k = v0;
+    while k < e {
+        if input[k] == SP || is_other_whitespace(input[k]) {
+            return fail(Reason::BadRequestLine, k);
+        }
+        k += 1;
+    }
+    if &input[v0..e] != b"HTTP/1.1" {
+        return fail(Reason::BadVersion, v0);
+    }
+    Ok(RequestLine { method: method.to_vec(), target })
+}

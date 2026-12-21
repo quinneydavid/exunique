@@ -1,0 +1,101 @@
+//! Canonical base64url without padding (RFC 4648 §5).
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Codec as model };
+
+#[derive(Drop, Clone)]
+pub(crate) enum Decoder {
+    // Output, number of sextets modulo four, and the remaining low bits.
+    Read(Vec<u8>, u8, u8),
+    Invalid,
+}
+
+#[total]
+pub(crate) fn append(xs: Vec<u8>, b: u8) -> Vec<u8>
+    ensures { result ≡ model.append xs b }
+{
+    let mut out = xs;
+    out.push(b);
+    out
+}
+
+#[total]
+fn sextet(b: u8) -> u8
+    ensures { result ≡ model.sextet b }
+    ensures { result ≤ 64 }
+{
+    if b'A' <= b && b <= b'Z' {
+        b - b'A'
+    } else if b'a' <= b && b <= b'z' {
+        b - b'a' + 26
+    } else if b'0' <= b && b <= b'9' {
+        b - b'0' + 52
+    } else if b == b'-' {
+        62
+    } else if b == b'_' {
+        63
+    } else {
+        64
+    }
+}
+
+#[total]
+fn consume(xs: Vec<u8>, phase: u8, carry: u8, d: u8) -> Decoder
+    ensures { result ≡ model.consume xs phase carry d }
+{
+    if 64 <= d {
+        Decoder::Invalid
+    } else if phase == 0 {
+        Decoder::Read(xs, 1, d)
+    } else if phase == 1 {
+        Decoder::Read(append(xs, (carry % 64) * 4 + d / 16), 2, d % 16)
+    } else if phase == 2 {
+        Decoder::Read(append(xs, (carry % 16) * 16 + d / 4), 3, d % 4)
+    } else {
+        Decoder::Read(append(xs, (carry % 4) * 64 + d), 0, 0)
+    }
+}
+
+#[total]
+fn feed(st: Decoder, b: u8) -> Decoder
+    ensures { result ≡ model.feed st b }
+{
+    match st {
+        Decoder::Invalid => Decoder::Invalid,
+        Decoder::Read(xs, p, c) => consume(xs, p, c, sextet(b)),
+    }
+}
+
+#[total]
+fn scan(xs: &[u8]) -> Decoder
+    ensures { result ≡ model.scan xs.now }
+{
+    let mut st = Decoder::Read(vec![], 0, 0);
+    for &x in xs {
+        st = feed(st, x);
+    }
+    st
+}
+
+#[total]
+fn finish(st: Decoder) -> Option<Vec<u8>>
+    ensures { result ≡ model.finish st }
+{
+    match st {
+        Decoder::Invalid => None,
+        Decoder::Read(xs, p, c) => {
+            if p != 1 && c == 0 {
+                Some(xs)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[total]
+pub(crate) fn decode(xs: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ model.decode xs.now }
+{
+    finish(scan(xs))
+}

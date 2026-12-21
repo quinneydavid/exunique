@@ -1,0 +1,273 @@
+-- A completed head fixes the framing. A completed body fixes the end of the request.
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, at_bound, drop_next
+from Rattle.safereq_core.crate.proofs.Framing9112 use joined-append, chunks-read-mk, chunks-read-unique, chunk_octets
+from Rattle.safereq_core.crate.proofs.Head use joined-eq-crlf_lines
+from Rattle.safereq_core.crate.proofs.Reject use
+  AllOf-prefix-of-stop, chunk-ext-drop, chunk-hex-match, chunk-sz-nonzero, chunks_prefix-match,
+  chunks_data-append, drop-split-slice, get_elem?-of-drop, drop-drop
+from Rattle.safereq_core.crate.proofs.Unambiguity use head-unique, field-lines-unique
+from Rattle.safereq_core.specs.Accepts use Accepts, BodyFits, ProfileOk, LinesFit
+from Rattle.safereq_core.specs.Code use slice, compat_of
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllOf, Body, Chunk, ExtOk, FieldLines, Framing, Head, Parse, Syntax, chunked, chunks_data,
+  chunks_text, framing, hex_from, is_hexdig, length_of, no_body, refused
+from Rattle.safereq_core.specs.Helpers use chunks_prefix, crlf_lines
+from Rattle.safereq_core.specs.Rfc9112 use Lenience, ChunksRead
+from Rattle.safereq_core.types use Fail, profile-Limits, profile-Profile
+from RattleGenerated.Prelude use
+  Bool, Err, List, Ok, Result, Some, [], drop, false, length, refl, take, true, ℕ,
+  ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use
+  drop-append_of_le, drop_left, get_elem?, length-append, length-drop, length-eq-zero_iff,
+  take-append_of_le, take-append-drop, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub head-prefix : (x m rl rl' : List ℕ) (fs fs' : List (List ℕ)) (r r' : List ℕ)
+  → Head (x ++ m) rl fs r → Head x rl' fs' r'
+  → (rl ≡ rl') × (fs ≡ fs') × (r ≡ r' ++ m)
+head-prefix x m rl rl' fs fs' r r' h k =
+  head-unique (x ++ m) rl rl' fs fs' r (r' ++ m) h
+    (k.0, k.1, ap (λ s. s ++ m) k.2 ∙ joined-append (rl' ∷ fs') r' m)
+
+-- If x lacks this head, its terminating CRLF must cross or follow the cut.
+pub head-incomplete : (x m rl : List ℕ) (fs : List (List ℕ)) (r : List ℕ)
+  → Head (x ++ m) rl fs r → ((t : List ℕ) → Head x rl fs t → ⊥)
+  → length x < length (crlf_lines (rl ∷ fs)) + 2
+head-incomplete x m rl fs r h missing =
+  let ls = rl ∷ fs in
+  let pre = crlf_lines ls ++ [ 13, 10 ] in
+  let n = length pre in
+  let split : x ++ m ≡ pre ++ r =
+    h.2 ∙ joined-eq-crlf_lines ls r ∙ sym (append_assoc (crlf_lines ls) [ 13, 10 ] r) in
+  let cases : (length x < n) ⊎ (n ≤ length x) = omega in
+  elim cases [
+    inl lt ↦ omega (length-append (crlf_lines ls) [ 13, 10 ])
+  | inr le ↦
+      let eq : take n x ≡ pre =
+        sym (take-append_of_le n x m le) ∙ ap (take n) split ∙ take_left pre r in
+      absurd (missing (drop n x) (h.0, h.1, sym (take-append-drop n x)
+        ∙ ap (λ p. p ++ drop n x) eq ∙ append_assoc (crlf_lines ls) [ 13, 10 ] (drop n x)
+        ∙ sym (joined-eq-crlf_lines ls (drop n x))))
+  ]
+
+-- T6 supplies both a reading of the shorter chunk stream leaving m, and
+-- uniqueness of the suffix for the longer stream read with no bytes left.
+pub body-exact : (c : Bool) (lim : profile-Limits) (g : Framing) (x m b b' : List ℕ)
+  → Body c g x b → BodyFits c lim g (x ++ m) b' → m ≡ []
+body-exact c lim no_body x m b b' h k =
+  sym (ap (λ t. t ++ m) h.0) ∙ k.0
+body-exact c lim (length_of n) x m b b' h k =
+  (length-eq-zero_iff m).0 (omega (length-append x m, ap length h.0, ap length k.0, h.1, k.1))
+body-exact c lim refused x m b b' h k = absurd h
+body-exact c lim chunked x m b b' h k =
+  let len : Lenience = record { bare_lf = false; cr_as_sp = false; join_folds = false; te_over_cl = false; cl_list = false } in
+  let eq = sym (ap (λ t. t ++ m) h.4) ∙ k.4 ∙ sym (append-nil (chunks_text k.0 k.1)) in
+  (chunks-read-unique c len k.0 k.1 [] (chunk_octets h.0) m k.2 k.3
+    (subst (λ s. ChunksRead len s (chunk_octets h.0) m) eq
+      (chunks-read-mk c len h.0 h.1 m h.2 h.3))).0
+
+pub request-exact : (prof : profile-Profile) (x m rl : List ℕ) (fls : List (List ℕ))
+  (rest : List ℕ) (fs : List (List ℕ × List ℕ)) (b : List ℕ) (p : Parse) (canon : List ℕ)
+  → Head x rl fls rest → FieldLines (compat_of prof) fls fs
+  → Body (compat_of prof) (framing fs) rest b → Accepts prof (x ++ m) p canon → m ≡ []
+request-exact prof x m rl fls rest fs b p canon hd fields body acc =
+  let c = compat_of prof in
+  let eq = head-prefix x m acc.0 rl acc.1 fls acc.2 rest acc.3 hd in
+  let ef = field-lines-unique c fls p.fields fs (subst (λ l. FieldLines c l p.fields) eq.1 acc.5) fields in
+  body-exact c prof.limits (framing fs) rest m b p.body body
+    (subst (λ s. BodyFits c prof.limits (framing fs) s p.body) eq.2
+      (subst (λ f. BodyFits c prof.limits (framing f) acc.2 p.body) ef acc.6))
+
+-- In particular, the Syntax witness returned in check's Accept arm rules
+-- that arm out on every proper prefix of an acceptable request.
+pub syntax-exact : (prof : profile-Profile) (x m : List ℕ) (p q : Parse) (canon : List ℕ)
+  → Syntax (compat_of prof) x p → Accepts prof (x ++ m) q canon → m ≡ []
+syntax-exact prof x m p q canon syn =
+  request-exact prof x m syn.0 syn.1 syn.2 p.fields p.body q canon syn.3 syn.5 syn.6
+
+-- Prove rejection and the offset rule together. In the first case the suffix
+-- is empty. In the second, assume the offset differs from the end.
+pub at-end : (i n : ℕ) (m : List ℕ) → ((i ≡ n → m ≡ []) → ⊥) → i ≡ n
+at-end i n m bad =
+  let cases : (i ≡ n) ⊎ ((i < n) ⊎ (n < i)) = omega in
+  elim cases [ inl eq ↦ eq | inr ne ↦ absurd (bad (λ eq. absurd (grind only (eq, ne)))) ]
+
+pub reject-head : (x : List ℕ) (lim : profile-Limits) (i : ℕ)
+  → ((m : List ℕ) → (i ≡ length x → m ≡ []) → (rl : List ℕ) (fs : List (List ℕ)) (r : List ℕ)
+     → Head (x ++ m) rl fs r → LinesFit lim rl fs → ⊥)
+  → ((rl : List ℕ) (fs : List (List ℕ)) (r : List ℕ) → Head x rl fs r → LinesFit lim rl fs → ⊥)
+  × ((m rl : List ℕ) (fs : List (List ℕ)) (r : List ℕ)
+     → Head (x ++ m) rl fs r → LinesFit lim rl fs → i ≡ length x)
+reject-head x lim i bad =
+  (λ rl fs r h fit. bad [] (λ _. refl) rl fs r (h.0, h.1, append-nil x ∙ h.2) fit,
+   λ m rl fs r h fit. at-end i (length x) m (λ guard. bad m guard rl fs r h fit))
+
+pub reject-request : (x : List ℕ) (prof : profile-Profile) (i : ℕ)
+  → ((m : List ℕ) → (i ≡ length x → m ≡ []) → ProfileOk prof → (p : Parse) (canon : List ℕ)
+     → Accepts prof (x ++ m) p canon → ⊥)
+  → (ProfileOk prof → (p : Parse) (canon : List ℕ) → Accepts prof x p canon → ⊥)
+  × (ProfileOk prof → (m : List ℕ) (p : Parse) (canon : List ℕ) → Accepts prof (x ++ m) p canon → i ≡ length x)
+reject-request x prof i bad =
+  (λ ok p canon h. bad [] (λ _. refl) ok p canon (subst (λ t. Accepts prof t p canon) (sym (append-nil x)) h),
+   λ ok m p canon h. at-end i (length x) m (λ guard. bad m guard ok p canon h))
+
+pub fail-at : {A : Type 0} {P : A → Type 0} {Q : Fail → Type 0} {r : Result A Fail} {i : ℕ}
+  → elim r [ Err f ↦ f.offset ≡ i | Ok _ ↦ ⊥ ] → ((f : Fail) → f.offset ≡ i → Q f)
+  → elim r [ Err f ↦ Q f | Ok a ↦ P a ]
+fail-at {r = Err f} eq h = h f eq
+fail-at {r = Ok _} eq h = absurd eq
+
+pub seen : (x m : List ℕ) (i : ℕ) {v : ℕ} → get_elem? x i ≡ Some v → get_elem? (x ++ m) i ≡ Some v
+seen x m i h = at_front x m i (at_bound x i h) ∙ h
+
+pub slice-prefix : (x m : List ℕ) (s e : ℕ) → s ≤ e → e ≤ length x → slice (x ++ m) s e ≡ slice x s e
+slice-prefix x m s e a b =
+  ap (take (e - s)) (drop-append_of_le s x m omega)
+  ∙ take-append_of_le (e - s) (drop s x) m (omega (length-drop s x))
+
+pub scanned : (p : ℕ → Bool) (x m : List ℕ) (s e : ℕ) → s ≤ e → e ≤ length x
+  → AllOf p (slice x s e) → AllOf p (slice (x ++ m) s e)
+scanned p x m s e a b = subst (AllOf p) (sym (slice-prefix x m s e a b))
+
+pub visible : (x m : List ℕ) (i : ℕ) → i ≤ length x → (i ≡ length x → m ≡ [])
+  → i < length (x ++ m) → i < length x
+visible x m i le guard lt =
+  let cases : (i < length x) ⊎ (i ≡ length x) = omega in
+  elim cases [
+    inl h ↦ h
+  | inr eq ↦ absurd (omega (length-append x m, ap length (guard eq)))
+  ]
+
+-- Cancel precisely the data chunks that the outer loop has consumed.
+pub chunk-rest : (c : Bool) (x m : List ℕ) (s d : ℕ) (done all : List Chunk) (last : List ℕ)
+  → s ≤ d → d ≤ length x → AllChunks c done → slice x s d ≡ chunks_prefix done
+  → AllChunks c all → drop s (x ++ m) ≡ chunks_text all last
+  → (rem : List Chunk) × (all ≡ done ++ rem) × AllChunks c rem × (drop d (x ++ m) ≡ chunks_text rem last)
+chunk-rest c x m s d done all last sd dx valid pre ok stream =
+  let full = x ++ m in
+  let eq = sym (ap (λ a. a ++ drop d full) (slice-prefix x m s d sd dx ∙ pre))
+         ∙ sym (drop-split-slice full s d sd) ∙ stream in
+  let (rem, split, rest) = chunks_prefix-match c done all (drop d full) last valid ok eq in
+  let suffix : (cs : List Chunk) → AllChunks c (cs ++ rem) → AllChunks c rem =
+    elim [ [] ↦ λ h. h | _ ∷ (_ → ih) ↦ λ h. ih h.1 ] in
+  (rem, split, suffix done (subst (AllChunks c) split ok), rest)
+
+-- A leading zero finishes the size, even if the hex loop ran out of input.
+pub zero-stop : (c : Bool) (cs : List Chunk) (last : List ℕ)
+  → AllChunks c cs → ExtOk c last → get_elem? (chunks_text cs last) 0 ≡ Some 48
+  → (v : ℕ) → get_elem? (chunks_text cs last) 1 ≡ Some v → is_hexdig v ≡ false
+zero-stop c [] [] _ _ _ v hv = grind only hv
+zero-stop false [] (a ∷ as') _ he _ _ _ = absurd (grind only he)
+zero-stop true [] (a ∷ as') _ he _ v hv = grind only (he.0, hv)
+zero-stop c (([], e, o) ∷ cs) last h _ _ _ _ = absurd h.0.0
+zero-stop c ((a ∷ sz, e, o) ∷ cs) last h _ hz _ _ = absurd (grind only (h.0.1, hz))
+
+pub crlf-at : (x : List ℕ) (p : ℕ) (t : List ℕ) → drop p x ≡ 13 ∷ 10 ∷ t
+  → (get_elem? x p ≡ Some 13) × (get_elem? x (p + 1) ≡ Some 10)
+crlf-at x p t h =
+  (ap (get_elem? x) omega ∙ sym (get_elem?-of-drop x p 0) ∙ ap (λ s. get_elem? s 0) h,
+   sym (get_elem?-of-drop x p 1) ∙ ap (λ s. get_elem? s 1) h)
+
+pub past-crlf : (x : List ℕ) (p q : ℕ) (t : List ℕ) → q ≡ p + 2 → drop p x ≡ 13 ∷ 10 ∷ t → drop q x ≡ t
+past-crlf x p q t next h = ap (λ i. drop i x) next ∙ sym (drop-drop x p 2) ∙ ap (drop 2) h
+
+-- A matched size line determines both the next delimiter and the limits
+-- charged to the current chunk. The zero chunk has just the final CRLF.
+abbrev pub ChunkLine : List ℕ → ℕ → ℕ → ℕ → ℕ → profile-Limits → Type 0
+ChunkLine x pos size count total lim =
+  (tail : List ℕ) × (drop pos x ≡ 13 ∷ 10 ∷ tail)
+  × (size ≡ 0 → tail ≡ [ 13, 10 ])
+  × (size ≢ 0 → (count + 1 ≤ lim.max_chunk_count) × (total + size ≤ lim.max_body)
+    × (rem : List ℕ) × (drop size tail ≡ 13 ∷ 10 ∷ rem) × (size ≤ length tail))
+
+pub chunk-line : (c : Bool) (lim : profile-Limits) (x : List ℕ) (ds h pos size count total : ℕ)
+  (done rem : List Chunk) (last : List ℕ)
+  → ds ≤ h → h ≤ length x → AllOf is_hexdig (slice x ds h)
+  → (h < length x → (v : ℕ) → get_elem? x h ≡ Some v → is_hexdig v ≡ false)
+  → (size ≡ hex_from 0 (slice x ds h))
+  → ((ext rest : List ℕ) → ExtOk c ext → drop h x ≡ ext ++ (13 ∷ rest) → drop pos x ≡ 13 ∷ rest)
+  → AllChunks c rem → ExtOk c last → drop ds x ≡ chunks_text rem last
+  → length done ≡ count → length (chunks_data done) ≡ total
+  → length (done ++ rem) ≤ lim.max_chunk_count → length (chunks_data (done ++ rem)) ≤ lim.max_body
+  → ChunkLine x pos size count total lim
+chunk-line c lim x ds h pos size count total done [] last a b digits stop val ext ok le rest _ _ _ _ =
+  let z = chunk-hex-match c x ds h [] last a b digits stop ok le rest in
+  ([ 13, 10 ], ext last [ 10, 13, 10 ] le z.2, λ _. refl, λ nz. absurd (nz (val ∙ ap (hex_from 0) z.0)))
+chunk-line c lim x ds h pos size count total done ((sz, e, oct) ∷ cs) last a b digits stop val ext ok le rest hc ht lc lt =
+  let z = chunk-hex-match c x ds h ((sz, e, oct) ∷ cs) last a b digits stop ok le rest in
+  let after = chunks_text cs last in
+  let end = 13 ∷ 10 ∷ after in
+  let n = val ∙ ap (hex_from 0) z.0 ∙ ok.0.5 in
+  let len = ap length (chunks_data-append done ((sz, e, oct) ∷ cs))
+          ∙ length-append (chunks_data done) (oct ++ chunks_data cs) in
+  (oct ++ end, ext e (10 ∷ (oct ++ end)) ok.0.4 z.1,
+   λ eq. absurd (chunk-sz-nonzero c sz e oct ok.0 (sym (val ∙ ap (hex_from 0) z.0) ∙ eq)),
+   λ _. (omega (length-append done ((sz, e, oct) ∷ cs)), omega (len, n, length-append oct (chunks_data cs)),
+         after, ap (λ k. drop k (oct ++ end)) n ∙ drop_left oct end, omega (n, length-append oct end)))
+
+-- At the start of a chunk, even the terminal chunk has a hex digit.
+pub first-hex : (c : Bool) (cs : List Chunk) (last : List ℕ) → AllChunks c cs
+  → (v : ℕ) × (get_elem? (chunks_text cs last) 0 ≡ Some v) × (is_hexdig v ≡ true)
+first-hex c [] last h = (48, refl, refl)
+first-hex c (([], e, o) ∷ cs) last h = absurd h.0.0
+first-hex c ((v ∷ sz, e, o) ∷ cs) last h = (v, refl, h.0.2.0)
+
+-- An extension starts with a semicolon, or the next octet is CR.
+hex-before-ext : (c : Bool) (a u sz e rest : List ℕ)
+  → AllOf is_hexdig a → ExtOk c e → a ++ u ≡ sz ++ (e ++ (13 ∷ rest)) → length a ≤ length sz
+hex-before-ext c a u sz [] rest digits _ eq = (AllOf-prefix-of-stop is_hexdig a u sz rest 13 digits refl eq).0
+hex-before-ext false a u sz (v ∷ vs) rest _ he _ = absurd (grind only he)
+hex-before-ext true a u sz (v ∷ vs) rest digits he eq =
+  (AllOf-prefix-of-stop is_hexdig a u sz (vs ++ (13 ∷ rest)) v digits (grind only he.0) eq).0
+
+pub hex-limit : (c : Bool) (cs : List Chunk) (last a u : List ℕ)
+  → AllChunks c cs → ExtOk c last → AllOf is_hexdig a → a ++ u ≡ chunks_text cs last → length a ≤ 16
+hex-limit c [] last a u _ he digits eq =
+  omega (hex-before-ext c a u [ 48 ] last [ 10, 13, 10 ] digits he eq)
+hex-limit c ((sz, e, oct) ∷ cs) last a u h _ digits eq =
+  let le = hex-before-ext c a u sz e (10 ∷ (oct ++ (13 ∷ 10 ∷ chunks_text cs last))) digits h.0.4 eq in
+  grind only (le, h.0.3)
+
+-- If the hex scan meets a semicolon, any completion has a compat extension here.
+pub extension-at : (c : Bool) (x : List ℕ) (d p : ℕ) (cs : List Chunk) (last : List ℕ)
+  → d ≤ p → AllOf is_hexdig (slice x d p) → get_elem? x p ≡ Some 59
+  → AllChunks c cs → ExtOk c last → drop d x ≡ chunks_text cs last
+  → (c ≡ true) × (e rest : List ℕ) × (drop p x ≡ e ++ (13 ∷ rest)) × ExtOk true e
+extension-at c x d p cs last dp digits semi ok he rest =
+  let stop : p < length x → (v : ℕ) → get_elem? x p ≡ Some v → is_hexdig v ≡ false =
+    λ _ v hv. grind only (sym hv ∙ semi) in
+  let hm = chunk-hex-match c x d p cs last dp (omega (at_bound x p semi)) digits stop ok he rest in
+  let ext : (e r : List ℕ) × (drop p x ≡ e ++ (13 ∷ r)) × ExtOk c e =
+    elim cs as (λ rem. AllChunks c rem → elim rem [
+        [] ↦ (slice x d p ≡ [ 48 ]) × (p ≡ d + 1) × (drop p x ≡ last ++ [ 13, 10, 13, 10 ])
+      | (sz, e, oct) ∷ more ↦ (slice x d p ≡ sz) × (drop p x ≡ e ++ (13 ∷ 10 ∷ (oct ++ (13 ∷ 10 ∷ chunks_text more last))))
+      ] → (e r : List ℕ) × (drop p x ≡ e ++ (13 ∷ r)) × ExtOk c e) [
+        [] ↦ λ _ h. (last, [ 10, 13, 10 ], h.2, he)
+      | (sz, e, oct) ∷ more ↦ λ ha h. (e, 10 ∷ (oct ++ (13 ∷ 10 ∷ chunks_text more last)), h.1, ha.0.4)
+      ] ok hm in
+  let mode : c ≡ true =
+    elim c as (λ b. ExtOk b ext.0 → b ≡ true) [
+      true ↦ λ _. refl
+    | false ↦ λ empty.
+        let cr : get_elem? x p ≡ Some 13 =
+          ap (get_elem? x) omega ∙ sym (get_elem?-of-drop x p 0)
+          ∙ ap (λ s. get_elem? s 0) (ext.2 ∙ ap (λ e. e ++ (13 ∷ ext.1)) empty) in
+        absurd (grind only (sym cr ∙ semi))
+    ] ext.3 in
+  (mode, ext.0, ext.1, ext.2, subst (λ b. ExtOk b ext.0) mode ext.3)
+
+-- Cancel the scanned extensions and the next semicolon.
+pub extension-step : (x : List ℕ) (s p n : ℕ) (ext tail rest : List ℕ)
+  → s ≤ p → n ≡ p + 1 → get_elem? x p ≡ Some 59
+  → drop s x ≡ ext ++ (13 ∷ rest) → ext ≡ slice x s p ++ tail
+  → (t : List ℕ) × (tail ≡ 59 ∷ t) × (drop n x ≡ t ++ (13 ∷ rest))
+extension-step x s p n ext tail rest sp pn semi hd split =
+  let here = chunk-ext-drop x s p (slice x s p) (tail ++ (13 ∷ rest)) sp refl
+        (hd ∙ ap (λ e. e ++ (13 ∷ rest)) split ∙ append_assoc (slice x s p) tail (13 ∷ rest)) in
+  let eq = sym (drop_next x p semi ∙ ap (λ i. 59 ∷ drop i x) (sym pn)) ∙ here in
+  elim tail as (λ a. 59 ∷ drop n x ≡ a ++ (13 ∷ rest)
+    → (t : List ℕ) × (a ≡ 59 ∷ t) × (drop n x ≡ t ++ (13 ∷ rest))) [
+      [] ↦ λ e. absurd (grind only e)
+    | v ∷ vs ↦ λ e. (vs, grind only e, grind only e)
+    ] eq

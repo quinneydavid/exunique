@@ -1,0 +1,47 @@
+-- The canonical form (SPEC.md §A6), as a function of the request view's parts (§A7).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- Decimal digits of `n`, most significant first, with no leading zero (`0` is "0"). `fuel` only has to
+-- exceed the number of digits; `decimal` gives it `n + 1`.
+abbrev pub decimal_with : ℕ → ℕ → List ℕ
+decimal_with zero n = []
+decimal_with (suc fuel) n = cond (ltb n 10) ((48 + n) ∷ []) (decimal_with fuel (n / 10) ++ ((48 + n % 10) ∷ []))
+
+abbrev pub decimal : ℕ → List ℕ
+decimal n = decimal_with (suc n) n
+
+abbrev pub crlf : List ℕ
+crlf = 13 ∷ 10 ∷ []
+
+-- `name ": " value CRLF` for each kept field, in order.
+abbrev pub field_lines : List (List ℕ × List ℕ) → List ℕ
+field_lines [] = []
+field_lines ((name, value) ∷ fs) = name ++ (58 ∷ 32 ∷ (value ++ (crlf ++ field_lines fs)))
+
+abbrev pub target_part : List ℕ → Option (List ℕ) → List ℕ
+target_part path_raw none = path_raw
+target_part path_raw (some q) = path_raw ++ (63 ∷ q)
+
+-- " HTTP/1.1\r\nhost: "
+abbrev pub version_and_host : List ℕ
+version_and_host = 32 ∷ 72 ∷ 84 ∷ 84 ∷ 80 ∷ 47 ∷ 49 ∷ 46 ∷ 49 ∷ 13 ∷ 10 ∷ 104 ∷ 111 ∷ 115 ∷ 116 ∷ 58 ∷ 32 ∷ []
+
+-- "content-length: "
+abbrev pub content_length_prefix : List ℕ
+content_length_prefix =
+  99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ 58 ∷ 32 ∷ []
+
+abbrev pub length_line : Bool → List ℕ → List ℕ
+length_line false body = []
+length_line true body = content_length_prefix ++ (decimal (length body) ++ crlf)
+
+-- §A6: method SP target SP "HTTP/1.1" CRLF "host: " host CRLF kept-fields [content-length] CRLF body.
+abbrev pub canonical : List ℕ → List ℕ → Option (List ℕ) → List ℕ → List (List ℕ × List ℕ) → Bool → List ℕ → List ℕ
+canonical method path_raw query_raw host fields framed body =
+  method ++ (32 ∷ (target_part path_raw query_raw ++ (version_and_host ++ (host ++ (crlf
+    ++ (field_lines fields ++ (length_line framed body ++ (crlf ++ body))))))))

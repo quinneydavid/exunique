@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "safereq_mediation",
+    deps = [
+        "//core:safereq_core",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "safereq_mediation_test",
+    size = "small",
+    crate = ":safereq_mediation",
+)

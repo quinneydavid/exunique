@@ -1,0 +1,134 @@
+-- RFC 8259 lexical analysis. Preserve numeric spellings and decode string escapes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.safereq_mediation.types use lex-Atom as Atom
+from Rattle.safereq_mediation.types use lex-Escape as Escape
+from Rattle.safereq_mediation.types use lex-Lexer as Lexer
+from Rattle.safereq_mediation.specs.Codec use append
+from Rattle.safereq_core.specs.Target use utf8_ok
+
+abbrev pub valid_utf8 : List ℕ → Bool
+valid_utf8 xs = utf8_ok xs
+
+abbrev pub emit : List Atom → Atom → List Atom
+emit ts v = ts ++ [ v ]
+
+abbrev pub trail : ℕ → ℕ
+trail n = 128 + (n % 64)
+
+unfoldable pub encode : List ℕ → ℕ → List ℕ
+encode buf n =
+  cond (ltb n 128)
+    (append buf n)
+    (cond (ltb n 2048)
+       (append (append buf (192 + (n / 64))) (trail n))
+       (cond (ltb n 65536)
+          (append (append (append buf (224 + (n / 4096))) (trail (n / 64))) (trail n))
+          (append (append (append (append buf (240 + ((n / 262144) % 8))) (trail (n / 4096))) (trail (n / 64))) (trail n))))
+
+-- hi is zero or a pending high surrogate. Only a second Unicode
+-- escape with a low surrogate can complete the latter.
+unfoldable pub unit : List Atom → List ℕ → ℕ → ℕ → Lexer
+unit ts buf hi n =
+  cond (not (eqb hi 0))
+
+    (cond ((leb 56320 n) && (leb n 57343)) (Lexer.Quoted ts (encode buf ((65536 + ((hi % 1024) * 1024)) + (n % 1024))) Escape.Plain) Lexer.Broken)
+    (cond ((leb 55296 n) && (ltb n 56320))
+       (Lexer.Quoted ts buf (Escape.PairSlash n))
+       (cond ((leb 56320 n) && (leb n 57343)) Lexer.Broken (Lexer.Quoted ts (encode buf n) Escape.Plain)))
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit b =
+  cond ((leb 48 b) && (leb b 57))
+    (b - 48)
+    (cond ((leb 65 b) && (leb b 70))
+       ((b - 65) + 10)
+       (cond ((leb 97 b) && (leb b 102)) ((b - 97) + 10) 16))
+
+unfoldable pub digit : List Atom → List ℕ → ℕ → ℕ → ℕ → ℕ → Lexer
+digit ts buf left acc hi d =
+  cond (leb 16 d) Lexer.Broken
+    (cond (ltb 1 left) (Lexer.Quoted ts buf (Escape.Digits (left - 1) (((acc % 4096) * 16) + d) hi)) (unit ts buf hi (((acc % 4096) * 16) + d)))
+
+unfoldable pub escaped : ℕ → ℕ
+escaped b =
+  cond ((eqb b 34) || (eqb b 92) || (eqb b 47)) b
+    (cond (eqb b 98) 8
+    (cond (eqb b 102) 12
+    (cond (eqb b 110) 10
+    (cond (eqb b 114) 13
+    (cond (eqb b 116) 9 0)))))
+
+unfoldable pub escape : List Atom → List ℕ → ℕ → Lexer
+escape ts buf b =
+  cond (eqb b 117)
+    (Lexer.Quoted ts buf (Escape.Digits 4 0 0))
+    (cond (eqb (escaped b) 0) Lexer.Broken (Lexer.Quoted ts (append buf (escaped b)) Escape.Plain))
+
+unfoldable pub plain : List Atom → List ℕ → ℕ → Lexer
+plain ts buf b =
+  cond (ltb b 32) Lexer.Broken
+    (cond (eqb b 34) (Lexer.Gap (emit ts (Atom.StringLit buf)))
+    (cond (eqb b 92) (Lexer.Quoted ts buf Escape.Slash) (Lexer.Quoted ts (append buf b) Escape.Plain)))
+
+unfoldable pub string_step : List Atom → List ℕ → Escape → ℕ → Lexer
+string_step ts buf esc b =
+  elim esc [
+    Escape.Plain ↦ plain ts buf b
+  | Escape.Slash ↦ escape ts buf b
+  | Escape.Digits left acc hi ↦ digit ts buf left acc hi (hex_digit b)
+  | Escape.PairSlash h ↦ cond (eqb b 92) (Lexer.Quoted ts buf (Escape.PairU h)) Lexer.Broken
+  | Escape.PairU k ↦ cond (eqb b 117) (Lexer.Quoted ts buf (Escape.Digits 4 0 k)) Lexer.Broken
+  ]
+
+abbrev pub space : ℕ → Bool
+space b = (eqb b 32) || (eqb b 10) || (eqb b 13) || (eqb b 9)
+
+abbrev pub punct : ℕ → Bool
+punct b = (eqb b 123) || (eqb b 125) || (eqb b 91) || (eqb b 93) || (eqb b 44) || (eqb b 58)
+
+unfoldable pub start : List Atom → ℕ → Lexer
+start ts b =
+  cond (space b)
+    (Lexer.Gap ts)
+    (cond (eqb b 34)
+       (Lexer.Quoted ts [] Escape.Plain)
+       (cond (punct b) (Lexer.Gap (emit ts (Atom.Punct b))) (Lexer.Word ts [ b ])))
+
+unfoldable pub word_step : List Atom → List ℕ → ℕ → Lexer
+word_step ts buf b =
+  cond ((space b) || (punct b) || (eqb b 34))
+    (start (emit ts (Atom.Bare buf)) b)
+    (Lexer.Word ts (append buf b))
+
+abbrev pub lex_step : Lexer → ℕ → Lexer
+lex_step st b =
+  elim st [
+    Lexer.Gap ts ↦ start ts b
+  | Lexer.Word ws buf ↦ word_step ws buf b
+  | Lexer.Quoted qs txt e ↦ string_step qs txt e b
+  | Lexer.Broken ↦ Lexer.Broken
+  ]
+
+abbrev pub lex_from : Lexer → List ℕ → Lexer
+lex_from st [] = st
+lex_from st (x ∷ xs) = lex_from (lex_step st x) xs
+
+abbrev pub lex : List ℕ → Lexer
+lex xs = lex_from (Lexer.Gap []) xs
+
+abbrev pub end_lex : Lexer → Option (List Atom)
+end_lex st =
+  elim st [
+    Lexer.Gap ts ↦ Some ts
+  | Lexer.Word ws buf ↦ Some (emit ws (Atom.Bare buf))
+  | Lexer.Quoted qs txt e ↦ None
+  | Lexer.Broken ↦ None
+  ]
+
+unfoldable pub tokens : List ℕ → Option (List Atom)
+tokens xs = cond (valid_utf8 xs) (end_lex (lex xs)) None

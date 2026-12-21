@@ -1,0 +1,8 @@
+id     = "PTH-010"
+title  = "Overlong UTF-8 encoding of dot rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_utf8"
+refs   = ["RFC 3629 §3", "SPEC §A4.3"]
+tags   = ["path", "bypass", "utf8"]
+source = 'GET /%c0%ae%c0%ae/admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

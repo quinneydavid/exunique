@@ -1,0 +1,168 @@
+//! Unit tests. The corpus (corpus/, tools/corpus) is the main conformance suite.
+
+use crate::{check, Profile, Reason, Verdict};
+use crate::profile::{Mode, ProfileConfig};
+
+fn accept(input: &[u8], profile: &Profile) -> Vec<u8> {
+    match check(input, profile) {
+        Verdict::Accept { canonical, .. } => canonical,
+        Verdict::Reject { reason, offset, .. } => panic!("rejected {} at {}", reason.code(), offset),
+    }
+}
+
+fn reject(input: &[u8], profile: &Profile) -> (Reason, usize) {
+    match check(input, profile) {
+        Verdict::Reject { reason, offset, .. } => (reason, offset),
+        Verdict::Accept { canonical, .. } => panic!("accepted: {:?}", canonical),
+    }
+}
+
+#[test]
+fn minimal_get() {
+    let c = accept(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", &Profile::strict());
+    assert_eq!(c, b"GET / HTTP/1.1\r\nhost: example.com\r\n\r\n".to_vec());
+}
+
+#[test]
+fn spec_example_canonical() {
+    // SPEC.md §C1's canonical_b64 decodes to this.
+    let c = accept(b"GET /api/v1/users HTTP/1.1\r\nHost: example.com\r\n\r\n", &Profile::strict());
+    assert_eq!(c, b"GET /api/v1/users HTTP/1.1\r\nhost: example.com\r\n\r\n".to_vec());
+}
+
+#[test]
+fn chunked_is_dechunked() {
+    let c = accept(
+        b"POST /up HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+        &Profile::strict(),
+    );
+    assert_eq!(c, b"POST /up HTTP/1.1\r\nhost: example.com\r\ncontent-length: 5\r\n\r\nhello".to_vec());
+}
+
+#[test]
+fn idempotent_on_canonical() {
+    let p = Profile::strict();
+    let c = accept(b"GET /%7Euser/caf%c3%a9?a=%2f HTTP/1.1\r\nHOST: Example.COM:8080\r\nAccept:  x \r\n\r\n", &p);
+    assert_eq!(accept(&c, &p), c);
+}
+
+#[test]
+fn offsets() {
+    let p = Profile::strict();
+    assert_eq!(reject(b"GET /a//b HTTP/1.1\r\nHost: example.com\r\n\r\n", &p), (Reason::EmptySegment, 7));
+    assert_eq!(reject(b"GET / HTTP/1.1\nHost: example.com\r\n\r\n", &p), (Reason::BareLf, 14));
+    assert_eq!(reject(b"\r\nGET / HTTP/1.1\r\n\r\n", &p), (Reason::LeadingWhitespace, 0));
+}
+
+#[test]
+fn ipv6_hosts() {
+    let p = Profile::strict();
+    accept(b"GET / HTTP/1.1\r\nHost: [2001:db8::1]:443\r\n\r\n", &p);
+    accept(b"GET / HTTP/1.1\r\nHost: [::1]\r\n\r\n", &p);
+    for bad in [&b"[2001:DB8::1]"[..], b"[2001:db8:0:0:0:0:0:1]", b"[2001:0db8::1]", b"[::0:1]", b"[1::]x"] {
+        let mut req = b"GET / HTTP/1.1\r\nHost: ".to_vec();
+        req.extend_from_slice(bad);
+        req.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(reject(&req, &p).0, Reason::BadHost);
+    }
+}
+
+#[test]
+fn numeric_looking_hosts_must_be_ipv4() {
+    let p = Profile::strict();
+    accept(b"GET / HTTP/1.1\r\nHost: 192.0.2.1\r\n\r\n", &p);
+    for bad in [&b"0x7f.0.0.1"[..], b"1.2.3", b"192.0.2.256", b"a.0x10", b"example.com:0", b"example.com:"] {
+        let mut req = b"GET / HTTP/1.1\r\nHost: ".to_vec();
+        req.extend_from_slice(bad);
+        req.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(reject(&req, &p).0, Reason::BadHost);
+    }
+}
+
+#[test]
+fn limits() {
+    let p = Profile::strict();
+    let mut deep = b"GET ".to_vec();
+    for _ in 0..65 {
+        deep.extend_from_slice(b"/a");
+    }
+    deep.extend_from_slice(b" HTTP/1.1\r\nHost: example.com\r\n\r\n");
+    assert_eq!(reject(&deep, &p).0, Reason::PathTooDeep);
+    let mut long = b"GET /".to_vec();
+    long.resize(9000, b'a');
+    long.extend_from_slice(b" HTTP/1.1\r\n\r\n");
+    assert_eq!(reject(&long, &p), (Reason::RequestLineTooLong, 8192));
+}
+
+#[test]
+fn compat_relaxations() {
+    let c = Profile::compat();
+    let canon = accept(b"GET http://example.com/admin HTTP/1.1\r\nHost: example.com\r\n\r\n", &c);
+    assert_eq!(canon, b"GET /admin HTTP/1.1\r\nhost: example.com\r\n\r\n".to_vec());
+    assert_eq!(
+        reject(b"GET http://evil.com/admin HTTP/1.1\r\nHost: example.com\r\n\r\n", &c),
+        (Reason::AbsoluteForm, 4)
+    );
+    let canon = accept(b"GET /a%252e/ HTTP/1.1\r\nHost: example.com\r\n\r\n", &c);
+    assert_eq!(canon, b"GET /a%252e/ HTTP/1.1\r\nhost: example.com\r\n\r\n".to_vec());
+    assert_eq!(accept(&canon, &c), canon);
+}
+
+#[test]
+fn reason_codes_are_distinct() {
+    let all = Reason::ALL;
+    for r in all {
+        assert_eq!(Reason::from_code(r.code()), Some(r));
+    }
+    let mut i = 0;
+    while i < all.len() {
+        let mut j = i + 1;
+        while j < all.len() {
+            assert!(all[i].code() != all[j].code());
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
+#[test]
+fn strict_is_the_validated_defaults() {
+    // Profile::strict() builds its fields directly (so it is total); it must stay what
+    // Profile::new accepts for the §A11 defaults.
+    assert_eq!(Profile::new(ProfileConfig::defaults()), Ok(Profile::strict()));
+    assert_eq!(
+        Profile::new(ProfileConfig { mode: Mode::Compat, ..ProfileConfig::defaults() }),
+        Ok(Profile::compat())
+    );
+}
+
+fn small_limits(max_field_line: usize, max_header_bytes: usize) -> Profile {
+    let mut config = ProfileConfig::defaults();
+    config.limits.max_field_line = max_field_line;
+    config.limits.max_header_bytes = max_header_bytes;
+    match Profile::new(config) {
+        Ok(p) => p,
+        Err(_) => panic!("profile refused"),
+    }
+}
+
+#[test]
+fn canonical_form_fits_the_limits() {
+    // T5: the canonical form writes `name: value`, one octet more than a field line without OWS, so a line at
+    // the limit without OWS is refused (its canonical form could not be checked again).
+    let p = small_limits(20, 16384);
+    assert_eq!(reject(b"GET / HTTP/1.1\r\nHost: example.com\r\nX-A:aaaaaaaaaaaaaaaa\r\n\r\n", &p), (Reason::FieldLineTooLong, 35));
+    let c = accept(b"GET / HTTP/1.1\r\nHost: example.com\r\nX-A:aaaaaaaaaaaaaaa\r\n\r\n", &p);
+    assert_eq!(accept(&c, &p), c);
+    // With OWS the same line fits: its canonical form is no longer than it.
+    let c = accept(b"GET / HTTP/1.1\r\nHost: example.com\r\nX-A: aaaaaaaaaaaaaaa\r\n\r\n", &p);
+    assert_eq!(accept(&c, &p), c);
+    // The head limit applies to the canonical head too: written without OWS, `Host:example.com` and
+    // `Content-Length:5` take 18 + 18 = 36 octets, their canonical lines `host: example.com` and
+    // `content-length: 5` 19 + 19 = 38 (the content-length line is checked after the body).
+    let framed = b"POST / HTTP/1.1\r\nHost:example.com\r\nContent-Length:5\r\n\r\nhello";
+    let fits = small_limits(8192, 38);
+    let c = accept(framed, &fits);
+    assert_eq!(accept(&c, &fits), c);
+    assert_eq!(reject(framed, &small_limits(8192, 36)), (Reason::HeadersTooLarge, 53));
+}

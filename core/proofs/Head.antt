@@ -1,0 +1,108 @@
+-- Lemmas for proving head::line_end and head::lex against Grammar.Head.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
+from Rattle.safereq_core.specs.Code use line_text, line_texts, slice
+from Rattle.safereq_core.specs.Grammar use AllLines, AllOf, CR, Filled, LF, LineText, joined
+from Rattle.safereq_core.specs.Helpers use crlf_lines
+from Rattle.safereq_core.types use head-Line
+from native.List use
+  drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, length, length-drop, length-take, take,
+  take-add, take-append-drop
+from std.Bool use Bool, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub AllOf-snoc : (p : ℕ → Bool) (xs : List ℕ) (x : ℕ) → AllOf p xs → p x ≡ true → AllOf p (xs ++ [ x ])
+AllOf-snoc p [] x _ hx = (hx, tt)
+AllOf-snoc p (y ∷ ys) x h hx = (h.0, AllOf-snoc p ys x h.1 hx)
+
+pub AllLines-snoc : (ls : List (List ℕ)) (l : List ℕ) → AllLines ls → LineText l → AllLines (ls ++ [ l ])
+AllLines-snoc [] l _ hl = (hl, tt)
+AllLines-snoc (x ∷ xs) l h hl = (h.0, AllLines-snoc xs l h.1 hl)
+
+pub line_texts-snoc : (xs : List ℕ) (ls : List head-Line) (l : head-Line)
+  → line_texts xs (ls ++ [ l ]) ≡ line_texts xs ls ++ [ line_text xs l ]
+line_texts-snoc xs [] l = refl
+line_texts-snoc xs (y ∷ ys) l = ap (λ r. line_text xs y ∷ r) (line_texts-snoc xs ys l)
+
+pub crlf_lines-append : (a b : List (List ℕ)) → crlf_lines (a ++ b) ≡ crlf_lines a ++ crlf_lines b
+crlf_lines-append [] b = refl
+crlf_lines-append (l ∷ ls) b =
+  ap (λ r. l ++ (CR ∷ LF ∷ r)) (crlf_lines-append ls b)
+  ∙ sym (append_assoc l (CR ∷ LF ∷ crlf_lines ls) (crlf_lines b))
+
+pub joined-eq-crlf_lines : (ls : List (List ℕ)) (rest : List ℕ)
+  → joined ls rest ≡ crlf_lines ls ++ (CR ∷ LF ∷ rest)
+joined-eq-crlf_lines [] rest = refl
+joined-eq-crlf_lines (l ∷ ls) rest =
+  ap (λ r. l ++ (CR ∷ LF ∷ r)) (joined-eq-crlf_lines ls rest)
+  ∙ sym (append_assoc l (CR ∷ LF ∷ crlf_lines ls) (CR ∷ LF ∷ rest))
+
+pub slice-empty : (xs : List ℕ) (s : ℕ) → slice xs s s ≡ []
+slice-empty xs s = is_nil (slice xs s s) (grind (length-take, length-drop))
+
+pub get_elem?-drop : (xs : List ℕ) (s k : ℕ) → s + k < length xs
+  → get_elem? (drop s xs) k ≡ get_elem? xs (s + k)
+get_elem?-drop xs s k h =
+  let hk : k < length (drop s xs) = omega (length-drop s xs, h) in
+  get_elem?-eq-get_or (drop s xs) 0 hk
+  ∙ ap some (get_or-drop s xs k 0)
+  ∙ sym (get_elem?-eq-get_or xs 0 h)
+
+pub slice-step : (xs : List ℕ) (s i x : ℕ) → s ≤ i → get_elem? xs i ≡ some x
+  → slice xs s (i + 1) ≡ slice xs s i ++ [ x ]
+slice-step xs s i x hsi hx =
+  let hi : i < length xs = at_bound xs i hx in
+  let hsk : s + (i - s) < length xs = omega (hsi, hi) in
+  let hd : get_elem? (drop s xs) (i - s) ≡ some x =
+    get_elem?-drop xs s (i - s) hsk ∙ ap (λ idx. get_elem? xs idx) omega ∙ hx in
+  let e : i + 1 - s ≡ (i - s) + 1 = omega in
+  ap (λ n. take n (drop s xs)) e ∙ take_next (drop s xs) (i - s) hd
+
+pub filled-of-length-pos : (l : List ℕ) → 0 < length l → Filled l
+filled-of-length-pos [] h = absurd (omega only h)
+filled-of-length-pos (_ ∷ _) _ = tt
+
+pub slice-filled : (xs : List ℕ) (s e : ℕ) → s < e → e ≤ length xs → Filled (slice xs s e)
+slice-filled xs s e hse he =
+  filled-of-length-pos (slice xs s e) (grind (length-take, length-drop))
+
+pub take-end-plus-2 : (xs : List ℕ) (s e : ℕ)
+  → s ≤ e
+  → get_elem? xs e ≡ some 13
+  → get_elem? xs (e + 1) ≡ some 10
+  → take (e + 2) xs ≡ take s xs ++ (slice xs s e ++ (13 ∷ 10 ∷ []))
+take-end-plus-2 xs s e hse h13 h10 =
+  let e1 : e + 2 ≡ (e + 1) + 1 = omega in
+  let p1 : take (e + 2) xs ≡ take (e + 1) xs ++ [ 10 ] =
+    ap (λ n. take n xs) e1 ∙ take_next xs (e + 1) h10 in
+  let p2 : take (e + 1) xs ≡ take e xs ++ [ 13 ] = take_next xs e h13 in
+  let e2 : e ≡ s + (e - s) = omega in
+  let p3 : take e xs ≡ take s xs ++ slice xs s e =
+    ap (λ n. take n xs) e2 ∙ take-add s (e - s) xs in
+  p1
+  ∙ ap (λ l. l ++ [ 10 ]) (p2 ∙ ap (λ l. l ++ [ 13 ]) p3)
+  ∙ append_assoc (take s xs ++ slice xs s e) [ 13 ] [ 10 ]
+  ∙ append_assoc (take s xs) (slice xs s e) (13 ∷ 10 ∷ [])
+
+pub drop-crlf : (xs : List ℕ) (p : ℕ)
+  → get_elem? xs p ≡ some 13
+  → get_elem? xs (p + 1) ≡ some 10
+  → drop p xs ≡ 13 ∷ 10 ∷ drop (p + 2) xs
+drop-crlf xs p h13 h10 =
+  let e : (p + 1) + 1 ≡ p + 2 = omega in
+  drop_next xs p h13
+  ∙ ap (λ t. 13 ∷ t) (drop_next xs (p + 1) h10)
+  ∙ ap (λ n. 13 ∷ 10 ∷ drop n xs) e
+
+pub input-eq-joined : (xs : List ℕ) (p : ℕ) (ls : List (List ℕ))
+  → take p xs ≡ crlf_lines ls
+  → get_elem? xs p ≡ some 13
+  → get_elem? xs (p + 1) ≡ some 10
+  → xs ≡ joined ls (drop (p + 2) xs)
+input-eq-joined xs p ls htake h13 h10 =
+  sym (take-append-drop p xs)
+  ∙ ap (λ t. t ++ drop p xs) htake
+  ∙ ap (λ d. crlf_lines ls ++ d) (drop-crlf xs p h13 h10)
+  ∙ sym (joined-eq-crlf_lines ls (drop (p + 2) xs))

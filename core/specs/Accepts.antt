@@ -1,0 +1,365 @@
+-- SPEC.md §B3: `Accepts profile input parse`, the whole of Part A as a relation (syntax, every rule, every limit),
+-- and `Normalize`, the view (§A7) an accepted parse yields. Stated over the octets, with computable conditions
+-- where possible so examples are checked by evaluation.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllOf, Chunk, ExtOk, FieldLines, Filled, Form, Framing, Head, Param, Parse, RequestLine, StartsIn, Target,
+  absolute, chunked, chunks_data, chunks_text, framing, hex_digit, is_hexdig, is_unreserved, length_of, lowered,
+  no_body, origin, refused, same, slashed, param_text, more_params
+from Rattle.safereq_core.specs.Host use HostName, Port
+from Rattle.safereq_core.specs.Target use is_literal_normal, no_double, upper_hex, utf8_ok
+from Rattle.safereq_core.specs.Code use compat_of
+from Rattle.safereq_core.specs.Canonical use content_length_prefix, decimal
+from Rattle.safereq_core.types use profile-ClientForwarding, profile-Limits, profile-Profile, view-RequestView
+
+-- Lists of names ---------------------------------------------------------------------------------------------
+
+abbrev pub member : List ℕ → List (List ℕ) → Bool
+member x [] = false
+member x (y ∷ ys) = same x y || member x ys
+
+abbrev pub CONNECT : List ℕ
+CONNECT = [ 67, 79, 78, 78, 69, 67, 84 ]
+
+abbrev pub TRACE : List ℕ
+TRACE = [ 84, 82, 65, 67, 69 ]
+
+abbrev pub host_name : List ℕ
+host_name = (104 ∷ 111 ∷ 115 ∷ 116 ∷ [])
+
+abbrev pub override_names : List (List ℕ)
+override_names = ((120 ∷ 45 ∷ 111 ∷ 114 ∷ 105 ∷ 103 ∷ 105 ∷ 110 ∷ 97 ∷ 108 ∷ 45 ∷ 117 ∷ 114 ∷ 108 ∷ []) ∷ (120 ∷ 45 ∷ 114 ∷ 101 ∷ 119 ∷ 114 ∷ 105 ∷ 116 ∷ 101 ∷ 45 ∷ 117 ∷ 114 ∷ 108 ∷ []) ∷ (120 ∷ 45 ∷ 104 ∷ 116 ∷ 116 ∷ 112 ∷ 45 ∷ 109 ∷ 101 ∷ 116 ∷ 104 ∷ 111 ∷ 100 ∷ 45 ∷ 111 ∷ 118 ∷ 101 ∷ 114 ∷ 114 ∷ 105 ∷ 100 ∷ 101 ∷ []) ∷ (120 ∷ 45 ∷ 104 ∷ 116 ∷ 116 ∷ 112 ∷ 45 ∷ 109 ∷ 101 ∷ 116 ∷ 104 ∷ 111 ∷ 100 ∷ []) ∷ (120 ∷ 45 ∷ 109 ∷ 101 ∷ 116 ∷ 104 ∷ 111 ∷ 100 ∷ 45 ∷ 111 ∷ 118 ∷ 101 ∷ 114 ∷ 114 ∷ 105 ∷ 100 ∷ 101 ∷ []) ∷ [])
+
+abbrev pub forwarding_names : List (List ℕ)
+forwarding_names = ((102 ∷ 111 ∷ 114 ∷ 119 ∷ 97 ∷ 114 ∷ 100 ∷ 101 ∷ 100 ∷ []) ∷ (120 ∷ 45 ∷ 102 ∷ 111 ∷ 114 ∷ 119 ∷ 97 ∷ 114 ∷ 100 ∷ 101 ∷ 100 ∷ 45 ∷ 102 ∷ 111 ∷ 114 ∷ []) ∷ (120 ∷ 45 ∷ 102 ∷ 111 ∷ 114 ∷ 119 ∷ 97 ∷ 114 ∷ 100 ∷ 101 ∷ 100 ∷ 45 ∷ 104 ∷ 111 ∷ 115 ∷ 116 ∷ []) ∷ (120 ∷ 45 ∷ 102 ∷ 111 ∷ 114 ∷ 119 ∷ 97 ∷ 114 ∷ 100 ∷ 101 ∷ 100 ∷ 45 ∷ 112 ∷ 114 ∷ 111 ∷ 116 ∷ 111 ∷ []) ∷ (120 ∷ 45 ∷ 102 ∷ 111 ∷ 114 ∷ 119 ∷ 97 ∷ 114 ∷ 100 ∷ 101 ∷ 100 ∷ 45 ∷ 112 ∷ 111 ∷ 114 ∷ 116 ∷ []) ∷ (120 ∷ 45 ∷ 114 ∷ 101 ∷ 97 ∷ 108 ∷ 45 ∷ 105 ∷ 112 ∷ []) ∷ (120 ∷ 45 ∷ 99 ∷ 108 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 105 ∷ 112 ∷ []) ∷ [])
+
+-- Removed from the canonical form whatever their value (§A6).
+abbrev pub stripped_names : List (List ℕ)
+stripped_names = ((104 ∷ 111 ∷ 115 ∷ 116 ∷ []) ∷ (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 108 ∷ 101 ∷ 110 ∷ 103 ∷ 116 ∷ 104 ∷ []) ∷ (116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 45 ∷ 101 ∷ 110 ∷ 99 ∷ 111 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ []) ∷ (99 ∷ 111 ∷ 110 ∷ 110 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) ∷ (116 ∷ 101 ∷ []) ∷ (117 ∷ 112 ∷ 103 ∷ 114 ∷ 97 ∷ 100 ∷ 101 ∷ []) ∷ (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []) ∷ (112 ∷ 114 ∷ 111 ∷ 120 ∷ 121 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 110 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) ∷ (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ []) ∷ [])
+
+-- Percent-encoding (§A4.3), on raw text -----------------------------------------------------------------------
+
+-- The octet an escape stands for, from its two hex digits.
+abbrev pub escape_value : ℕ → ℕ → ℕ
+escape_value h l = hex_digit h * 16 + hex_digit l
+
+-- An escape may not stand for a control; in a path also not "/", "\" or ".".
+abbrev pub escape_allowed : Bool → ℕ → Bool
+escape_allowed in_path o = not (ltb o 32 || eqb o 127) && (not in_path || not (eqb o 47 || eqb o 92 || eqb o 46))
+
+-- Every "%" is followed by two hex digits that stand for an allowed octet.
+abbrev pub escapes_ok : Bool → List ℕ → Bool
+escapes_ok in_path [] = true
+escapes_ok in_path (c ∷ []) = not (eqb c 37)
+escapes_ok in_path (c ∷ (h ∷ [])) = not (eqb c 37) && not (eqb h 37)
+escapes_ok in_path (c ∷ (h ∷ (l ∷ r))) =
+  cond (eqb c 37)
+    (is_hexdig h && is_hexdig l && escape_allowed in_path (escape_value h l) && escapes_ok in_path r)
+    (escapes_ok in_path (h ∷ (l ∷ r)))
+
+-- The decoded octets (meaningful where escapes_ok holds).
+abbrev pub decode : List ℕ → List ℕ
+decode [] = []
+decode (c ∷ []) = c ∷ []
+decode (c ∷ (h ∷ [])) = c ∷ (h ∷ [])
+decode (c ∷ (h ∷ (l ∷ r))) = cond (eqb c 37) (escape_value h l ∷ decode r) (c ∷ decode (h ∷ (l ∷ r)))
+
+-- The canonical text: an escape of ALPHA DIGIT - _ ~ becomes the octet, any other stays escaped in uppercase.
+abbrev pub norm_escape : ℕ → List ℕ
+norm_escape o = cond (is_literal_normal o) (o ∷ []) (37 ∷ (upper_hex (o / 16) ∷ (upper_hex (o % 16) ∷ [])))
+
+abbrev pub normalize : List ℕ → List ℕ
+normalize [] = []
+normalize (c ∷ []) = c ∷ []
+normalize (c ∷ (h ∷ [])) = c ∷ (h ∷ [])
+normalize (c ∷ (h ∷ (l ∷ r))) =
+  cond (eqb c 37) (norm_escape (escape_value h l) ++ normalize r) (c ∷ normalize (h ∷ (l ∷ r)))
+
+-- A segment or value is well encoded: its escapes, UTF-8 once decoded, and in strict mode no double encoding.
+abbrev pub encoded_ok : Bool → Bool → List ℕ → Bool
+encoded_ok compat in_path text = escapes_ok in_path text && utf8_ok (decode text) && (compat || no_double (decode text))
+
+-- Path (§A4.4) -------------------------------------------------------------------------------------------------
+
+abbrev pub is_dot : List ℕ → Bool
+is_dot v = same v (46 ∷ []) || same v (46 ∷ (46 ∷ []))
+
+abbrev pub segment_ok : Bool → List ℕ → Bool
+segment_ok compat [] = false
+segment_ok compat (x ∷ xs) = encoded_ok compat true (x ∷ xs) && not (is_dot (decode (x ∷ xs)))
+
+-- "/" alone ([[]]), or non-empty good segments; compat may end with one empty segment (a trailing "/").
+abbrev pub path_ok : Bool → List (List ℕ) → Bool
+path_ok compat [] = false
+path_ok compat (s ∷ []) = same s [] || segment_ok compat s
+path_ok compat (s ∷ (t ∷ r)) = segment_ok compat s && rest_ok (t ∷ r)
+  where
+    rest_ok : List (List ℕ) → Bool
+    rest_ok [] = true
+    rest_ok (u ∷ []) = (same u [] && compat) || segment_ok compat u
+    rest_ok (u ∷ (v ∷ w)) = segment_ok compat u && rest_ok (v ∷ w)
+
+-- Query (§A4.5) ------------------------------------------------------------------------------------------------
+
+abbrev pub all_of : (ℕ → Bool) → List ℕ → Bool
+all_of p [] = true
+all_of p (x ∷ xs) = p x && all_of p xs
+
+abbrev pub param_ok : Bool → Param → Bool
+param_ok compat (name, none) = not (same name []) && all_of is_unreserved name
+param_ok compat (name, some value) = not (same name []) && all_of is_unreserved name && encoded_ok compat false value
+
+abbrev pub params_ok : Bool → List Param → Bool
+params_ok compat [] = true
+params_ok compat (q ∷ qs) = param_ok compat q && params_ok compat qs
+
+abbrev pub names_distinct : List Param → Bool
+names_distinct [] = true
+names_distinct ((n, v) ∷ qs) = not (named n qs) && names_distinct qs
+  where
+    named : List ℕ → List Param → Bool
+    named n [] = false
+    named n ((m, w) ∷ rs) = same n m || named n rs
+
+abbrev pub query_ok : Bool → ℕ → Option (List Param) → Bool
+query_ok compat max none = true
+query_ok compat max (some ps) =
+  not (same' ps) && params_ok compat ps && leb (length ps) max && (compat || names_distinct ps)
+  where
+    same' : List Param → Bool
+    same' [] = true
+    same' (_ ∷ _) = false
+
+-- Absolute form (§A4.1, compat) ---------------------------------------------------------------------------
+
+-- Only http and https, in any case.
+abbrev pub http_scheme : List ℕ → Bool
+http_scheme scheme = same (lowered scheme) (104 ∷ 116 ∷ 116 ∷ 112 ∷ []) || same (lowered scheme) (104 ∷ 116 ∷ 116 ∷ 112 ∷ 115 ∷ [])
+
+-- Host (§A5.3) -------------------------------------------------------------------------------------------------
+
+-- The canonical host of a Host value (or of an absolute-form authority): a bracketed IPv6 must already be
+-- canonical; a name or IPv4 is lowercased. `name` is the host without the port.
+abbrev pub HostValue : List ℕ → List ℕ → List ℕ → Type 0
+HostValue raw name canon =
+  (port : List ℕ) × HostName name × Port port × (canon ≡ name ++ port)
+  × ((StartsIn (λ x. eqb x 91) raw × (raw ≡ canon)) ⊎ ((StartsIn (λ x. eqb x 91) raw → ⊥) × (lowered raw ≡ canon)))
+
+-- Fields (§A5.3–A5.7) ------------------------------------------------------------------------------------------
+
+-- At most one field with each singleton name.
+abbrev pub singletons_ok : List (List ℕ) → List (List ℕ × List ℕ) → Bool
+singletons_ok singles [] = true
+singletons_ok singles ((n, v) ∷ fs) =
+  (not (member (lowered n) singles) || not (named (lowered n) fs)) && singletons_ok singles fs
+  where
+    named : List ℕ → List (List ℕ × List ℕ) → Bool
+    named m [] = false
+    named m ((k, w) ∷ rs) = same m (lowered k) || named m rs
+
+abbrev pub forwarding_allowed : profile-ClientForwarding → Bool
+forwarding_allowed f = elim f [
+    profile-ClientForwarding.Strip ↦ true
+  | profile-ClientForwarding.Reject ↦ false
+  | profile-ClientForwarding.Preserve ↦ true ]
+
+-- §A5.7 for one field (lowercase name, value without OWS). Content-Length and Transfer-Encoding are framing's.
+abbrev pub field_ok : profile-ClientForwarding → List ℕ → List ℕ → Bool
+field_ok fwd n v =
+  (not (same n (99 ∷ 111 ∷ 110 ∷ 110 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ [])) || same (lowered v) (99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ []) || same (lowered v) (107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []))
+  && not (same n (117 ∷ 112 ∷ 103 ∷ 114 ∷ 97 ∷ 100 ∷ 101 ∷ []))
+  && (not (same n (101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ [])) || same (lowered v) (49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ []))
+  && (not (same n (116 ∷ 101 ∷ [])) || same (lowered v) (116 ∷ 114 ∷ 97 ∷ 105 ∷ 108 ∷ 101 ∷ 114 ∷ 115 ∷ []))
+  && not (member n override_names)
+  && (not (member n forwarding_names) || forwarding_allowed fwd)
+
+abbrev pub fields_ok : profile-ClientForwarding → List (List ℕ × List ℕ) → Bool
+fields_ok fwd [] = true
+fields_ok fwd ((n, v) ∷ fs) = field_ok fwd (lowered n) v && fields_ok fwd fs
+
+-- The values of the Host fields (names compared lowercased).
+abbrev pub host_values : List (List ℕ × List ℕ) → List (List ℕ)
+host_values [] = []
+host_values ((n, v) ∷ fs) = cond (same (lowered n) host_name) (v ∷ host_values fs) (host_values fs)
+
+-- Limits (§A2) -------------------------------------------------------------------------------------------------
+
+abbrev pub head_bytes : List (List ℕ) → ℕ
+head_bytes [] = 0
+head_bytes (l ∷ ls) = length l + 2 + head_bytes ls
+
+abbrev pub LinesFit : profile-Limits → List ℕ → List (List ℕ) → Type 0
+LinesFit lim rl fls =
+  (length rl ≤ lim.max_request_line) × AllLen fls × (length fls ≤ lim.max_header_count)
+  × (head_bytes fls ≤ lim.max_header_bytes)
+  where
+    AllLen : List (List ℕ) → Type 0
+    AllLen [] = Unit
+    AllLen (l ∷ ls) = (length l ≤ lim.max_field_line) × AllLen ls
+
+-- The body as framed, within max_body (and max_chunk_count data chunks when chunked).
+abbrev pub BodyFits : Bool → profile-Limits → Framing → List ℕ → List ℕ → Type 0
+BodyFits compat lim no_body rest body = (rest ≡ []) × (body ≡ [])
+BodyFits compat lim (length_of n) rest body = (rest ≡ body) × (length body ≡ n) × (n ≤ lim.max_body)
+BodyFits compat lim chunked rest body =
+  (cs : List Chunk) × (last_ext : List ℕ) × AllChunks compat cs × ExtOk compat last_ext
+  × (rest ≡ chunks_text cs last_ext) × (body ≡ chunks_data cs)
+  × (length cs ≤ lim.max_chunk_count) × (length body ≤ lim.max_body)
+BodyFits compat lim refused rest body = ⊥
+
+-- Normalize (§A7) ----------------------------------------------------------------------------------------------
+
+abbrev pub map_list : (List ℕ → List ℕ) → List (List ℕ) → List (List ℕ)
+map_list f [] = []
+map_list f (x ∷ xs) = f x ∷ map_list f xs
+
+-- Decoded segments: root is [].
+abbrev pub path_view : List (List ℕ) → List (List ℕ)
+path_view [] = []
+path_view (s ∷ []) = cond (same s []) [] (decode s ∷ [])
+path_view (s ∷ (t ∷ r)) = map_list decode (s ∷ (t ∷ r))
+
+abbrev pub map_value : (List ℕ → List ℕ) → Option (List ℕ) → Option (List ℕ)
+map_value f none = none
+map_value f (some v) = some (f v)
+
+abbrev pub query_view : Option (List Param) → List Param
+query_view none = []
+query_view (some ps) = go ps
+  where
+    go : List Param → List Param
+    go [] = []
+    go ((n, v) ∷ qs) = (n, map_value decode v) ∷ go qs
+
+abbrev pub query_canonical : Option (List Param) → Option (List ℕ)
+query_canonical none = none
+query_canonical (some []) = some []
+query_canonical (some ((n, v) ∷ qs)) = some (param_text (n, map_value normalize v) ++ more (go qs))
+  where
+    go : List Param → List Param
+    go [] = []
+    go ((m, w) ∷ rs) = (m, map_value normalize w) ∷ go rs
+    more : List Param → List ℕ
+    more ps = more_params ps
+
+-- Kept fields: lowercase names; stripped names, and forwarding fields when the profile strips them, removed.
+abbrev pub kept : profile-ClientForwarding → List (List ℕ × List ℕ) → List (List ℕ × List ℕ)
+kept fwd [] = []
+kept fwd ((n, v) ∷ fs) =
+  cond (member (lowered n) stripped_names || (member (lowered n) forwarding_names && strips fwd))
+    (kept fwd fs) ((lowered n, v) ∷ kept fwd fs)
+  where
+    strips : profile-ClientForwarding → Bool
+    strips f = elim f [
+        profile-ClientForwarding.Strip ↦ true
+      | profile-ClientForwarding.Reject ↦ false
+      | profile-ClientForwarding.Preserve ↦ false ]
+
+abbrev pub framed_of : Framing → Bool
+framed_of no_body = false
+framed_of (length_of n) = true
+framed_of chunked = true
+framed_of refused = true
+
+-- The view's parts, in RequestView's order: method, host, path, path_raw, query, query_raw, fields, framed, body.
+pub record View : Type 0 where
+  pub method : List ℕ
+  pub host : List ℕ
+  pub path : List (List ℕ)
+  pub path_raw : List ℕ
+  pub query : List Param
+  pub query_raw : Option (List ℕ)
+  pub fields : List (List ℕ × List ℕ)
+  pub framed : Bool
+  pub body : List ℕ
+
+abbrev pub normalize_view : profile-Profile → Parse → List ℕ → View
+normalize_view prof p canon = record {
+  method = p.method;
+  host = canon;
+  path = path_view p.target.segments;
+  path_raw = slashed (map_list normalize p.target.segments);
+  query = query_view p.target.query;
+  query_raw = query_canonical p.target.query;
+  fields = kept prof.client_forwarding p.fields;
+  framed = framed_of (framing p.fields);
+  body = p.body;
+}
+
+-- The canonical form fits the limits too (§A2 for T5): its field lines are `host: canon`, each kept `name: value`
+-- and, when framed, `content-length: <decimal length>`. A field line written without OWS is one octet shorter
+-- than its canonical line, so the limits on the input alone would not do.
+abbrev pub field_line_text : List ℕ × List ℕ → List ℕ
+field_line_text (n, v) = n ++ (58 ∷ (32 ∷ v))
+
+abbrev pub canonical_lines : View → List (List ℕ)
+canonical_lines v =
+  field_line_text (host_name, v.host) ∷ (go v.fields ++ cond v.framed (cl_line ∷ []) [])
+  where
+    go : List (List ℕ × List ℕ) → List (List ℕ)
+    go [] = []
+    go (f ∷ fs) = field_line_text f ∷ go fs
+    cl_line : List ℕ
+    cl_line = content_length_prefix ++ decimal (length v.body)
+
+abbrev pub CanonFits : profile-Limits → View → Type 0
+CanonFits lim v = AllLen (canonical_lines v) × (head_bytes (canonical_lines v) ≤ lim.max_header_bytes)
+  where
+    AllLen : List (List ℕ) → Type 0
+    AllLen [] = Unit
+    AllLen (l ∷ ls) = (length l ≤ lim.max_field_line) × AllLen ls
+
+-- Accepts ------------------------------------------------------------------------------------------------------
+
+-- The request is acceptable under the profile, and `canon` is its canonical host.
+abbrev pub Accepts : profile-Profile → List ℕ → Parse → List ℕ → Type 0
+Accepts prof input p canon =
+  (rl : List ℕ) × (fls : List (List ℕ)) × (rest : List ℕ)
+  × Head input rl fls rest
+  × RequestLine (compat_of prof) rl p.method p.target
+  × FieldLines (compat_of prof) fls p.fields
+  × BodyFits (compat_of prof) prof.limits (framing p.fields) rest p.body
+  × LinesFit prof.limits rl fls
+  -- §A3 method; §A4 target
+  × (member p.method prof.allowed_methods ≡ true)
+  × (path_ok (compat_of prof) p.target.segments ≡ true)
+  × (leb (length p.target.segments) prof.limits.max_path_segments ≡ true)
+  × (query_ok (compat_of prof) prof.limits.max_query_params p.target.query ≡ true)
+  -- §A5.3: exactly one Host, canonical, allowed; an absolute-form authority (compat) names the same host
+  × ((hv : List ℕ) × (name : List ℕ) × (host_values p.fields ≡ hv ∷ []) × HostValue hv name canon
+     × ((prof.allowed_hosts ≡ []) ⊎ (member name prof.allowed_hosts ≡ true)))
+  × AuthorityOk p.target.form canon
+  -- §A5.4, §A5.7
+  × (singletons_ok prof.singleton_fields p.fields ≡ true)
+  × (fields_ok prof.client_forwarding p.fields ≡ true)
+  -- §A2 on the canonical form (T5)
+  × CanonFits prof.limits (normalize_view prof p canon)
+  -- the canonical `content-length` has at most 19 digits (§A5.5), like any accepted one (T5)
+  × (ltb (length p.body) 10000000000000000000 ≡ true)
+  where
+    AuthorityOk : Form → List ℕ → Type 0
+    AuthorityOk origin c = Unit
+    -- Only http and https (any case): converting another scheme to origin-form would change the request.
+    AuthorityOk (absolute scheme authority) c =
+      (http_scheme scheme ≡ true)
+      × ((n : List ℕ) × HostValue authority n c)
+
+-- Profile::new keeps Host a singleton (§A5.3) and excludes both forbidden methods (§A3).
+abbrev pub ProfileOk : profile-Profile → Type 0
+ProfileOk prof =
+  (member host_name prof.singleton_fields ≡ true)
+  × (member CONNECT prof.allowed_methods ≡ false)
+  × (member TRACE prof.allowed_methods ≡ false)
+
+-- The code's view is the spec's.
+abbrev pub ViewIs : view-RequestView → View → Type 0
+ViewIs v w =
+  (v.method ≡ w.method) × (v.host ≡ w.host) × (v.path ≡ w.path) × (v.path_raw ≡ w.path_raw) × (v.query ≡ w.query)
+  × (v.query_raw ≡ w.query_raw) × (v.fields ≡ w.fields) × (v.framed ≡ w.framed) × (v.body ≡ w.body)

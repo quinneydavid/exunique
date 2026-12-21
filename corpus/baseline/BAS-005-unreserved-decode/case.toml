@@ -1,0 +1,8 @@
+id               = "BAS-005"
+title            = "Percent-encoded unreserved characters decoded in path"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 3986 §2.3", "SPEC §A4.3"]
+tags             = ["baseline", "path", "normalization"]
+source           = 'GET /%7Euser/%41bc HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /~user/Abc HTTP/1.1\r\nhost: example.com\r\n\r\n'

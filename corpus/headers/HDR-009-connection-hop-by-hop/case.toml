@@ -1,0 +1,8 @@
+id     = "HDR-009"
+title  = "Connection header nominating another header field rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_connection"
+refs   = ["RFC 9110 §7.6.1", "SPEC §A5.7"]
+tags   = ["headers", "hop-by-hop", "bypass"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close, Authorization\r\n\r\n'

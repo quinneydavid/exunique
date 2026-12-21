@@ -1,0 +1,208 @@
+//! SHA-256 and HMAC-SHA256 on octet strings.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Sha as sha };
+
+#[derive(Clone, Copy)]
+struct State {
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+}
+
+#[total]
+fn next(x: u32, y: u32, z: u32, w: u32) -> u32
+    ensures { result ≡ sha.next x y z w }
+{
+    let s1 = x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10);
+    let s0 = z.rotate_right(7) ^ z.rotate_right(18) ^ (z >> 3);
+    s1.wrapping_add(y).wrapping_add(s0).wrapping_add(w)
+}
+
+#[total]
+fn round(s: State, k: u32, w: u32) -> State
+    ensures { result ≡ sha.round s k w }
+{
+    let e = s.e;
+    let a = s.a;
+    let sum1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let sum0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let ch = (e & s.f) ^ ((e ^ 0xffffffff) & s.g);
+    let maj = (a & s.b) ^ (a & s.c) ^ (s.b & s.c);
+    let t1 =
+        s.h.wrapping_add(sum1)
+            .wrapping_add(ch)
+            .wrapping_add(k)
+            .wrapping_add(w);
+    let t2 = sum0.wrapping_add(maj);
+    State {
+        a: t1.wrapping_add(t2),
+        b: a,
+        c: s.b,
+        d: s.c,
+        e: s.d.wrapping_add(t1),
+        f: e,
+        g: s.f,
+        h: s.g,
+    }
+}
+
+#[total]
+fn word(xs: &[u8], i: usize) -> u32
+    requires { i + 4 ≤ length xs.now }
+    ensures { result ≡ sha.word xs.now i }
+{
+    u32::from_be_bytes([xs[i], xs[i + 1], xs[i + 2], xs[i + 3]])
+}
+
+#[total]
+fn schedule(xs: &[u8], off: usize) -> Vec<u32>
+    requires { off + 64 ≤ length xs.now }
+    ensures { result ≡ sha.schedule xs.now off 64 }
+    ensures size { length result ≡ 64 }
+{
+    let mut ws = Vec::new();
+    let mut i = 0usize;
+    while i < 64 {
+        let w = if i < 16 {
+            word(xs, off + i * 4)
+        } else {
+            next(ws[i - 2], ws[i - 7], ws[i - 15], ws[i - 16])
+        };
+        ws.push(w);
+        i += 1;
+    }
+    ws
+}
+
+const K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+#[total]
+fn initial() -> State
+    ensures { result ≡ sha.initial }
+{
+    State {
+        a: 0x6a09e667,
+        b: 0xbb67ae85,
+        c: 0x3c6ef372,
+        d: 0xa54ff53a,
+        e: 0x510e527f,
+        f: 0x9b05688c,
+        g: 0x1f83d9ab,
+        h: 0x5be0cd19,
+    }
+}
+
+#[total]
+fn combine(x: State, y: State) -> State
+    ensures { result ≡ sha.combine x y }
+{
+    State {
+        a: x.a.wrapping_add(y.a),
+        b: x.b.wrapping_add(y.b),
+        c: x.c.wrapping_add(y.c),
+        d: x.d.wrapping_add(y.d),
+        e: x.e.wrapping_add(y.e),
+        f: x.f.wrapping_add(y.f),
+        g: x.g.wrapping_add(y.g),
+        h: x.h.wrapping_add(y.h),
+    }
+}
+
+#[total]
+fn digest(s: State) -> Vec<u8>
+    ensures { result ≡ sha.digest s }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(&s.a.to_be_bytes());
+    out.extend_from_slice(&s.b.to_be_bytes());
+    out.extend_from_slice(&s.c.to_be_bytes());
+    out.extend_from_slice(&s.d.to_be_bytes());
+    out.extend_from_slice(&s.e.to_be_bytes());
+    out.extend_from_slice(&s.f.to_be_bytes());
+    out.extend_from_slice(&s.g.to_be_bytes());
+    out.extend_from_slice(&s.h.to_be_bytes());
+    out
+}
+
+#[total]
+fn compress(s: State, xs: &[u8], off: usize) -> State
+    requires { off + 64 ≤ length xs.now }
+    ensures { result ≡ sha.compress s xs.now off }
+{
+    let ws = schedule(xs, off);
+    let mut work = s;
+    let mut i = 0usize;
+    while i < 64 {
+        work = round(work, K[i], ws[i]);
+        i += 1;
+    }
+    combine(s, work)
+}
+
+#[total]
+fn padding(xs: &[u8]) -> Vec<u8>
+    ensures { result ≡ sha.padding xs.now }
+{
+    let mut bs = xs.to_vec();
+    bs.push(128);
+    // Leave 56 bytes modulo 64 before appending the 64-bit bit length.
+    let zeros = vec![0u8; (119 - xs.len() % 64) % 64];
+    bs.extend_from_slice(&zeros);
+    bs.extend_from_slice(&(xs.len() as u64).wrapping_mul(8).to_be_bytes());
+    bs
+}
+
+#[total]
+pub fn sha256(message: &[u8]) -> Vec<u8>
+    ensures { result ≡ sha.sha256 message.now }
+{
+    let bs = padding(message);
+    let mut state = initial();
+    let mut i = 0usize;
+    while i < bs.len() / 64 {
+        state = compress(state, &bs, i * 64);
+        i += 1;
+    }
+    digest(state)
+}
+
+#[total]
+fn masked(key: &[u8], mask: u8) -> Vec<u8>
+    ensures { result ≡ sha.masked key.now mask 64 }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < 64 {
+        let b = if i < key.len() { key[i] } else { 0 };
+        out.push(b ^ mask);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8>
+    ensures { result ≡ sha.hmac_sha256 key.now message.now }
+{
+    let k = if key.len() > 64 { sha256(key) } else { key.to_vec() };
+    let mut inner = masked(&k, 0x36);
+    inner.extend_from_slice(message);
+    let mut outer = masked(&k, 0x5c);
+    outer.extend_from_slice(&sha256(&inner));
+    sha256(&outer)
+}

@@ -1,0 +1,80 @@
+-- RFC 8259 §6 number grammar and checked unsigned decimal conversion for NumericDate.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate
+from Rattle.safereq_mediation.types use number-Phase as Phase
+
+abbrev pub decimal : ℕ → Bool
+decimal b = (leb 48 b) && (leb b 57)
+
+abbrev pub integer : ℕ → Phase
+integer b = cond (eqb b 48) Phase.Zero (cond (decimal b) Phase.Int Phase.Reject)
+
+abbrev pub exponent : ℕ → Phase
+exponent b = cond ((eqb b 69) || (eqb b 101)) Phase.Exponent Phase.Reject
+
+abbrev pub suffix : ℕ → Phase
+suffix b = cond (eqb b 46) Phase.Point (exponent b)
+
+unfoldable pub transition : Phase → ℕ → Phase
+transition st b =
+  elim st [
+    Phase.Begin ↦ cond (eqb b 45) Phase.Minus (integer b)
+  | Phase.Minus ↦ integer b
+  | Phase.Zero ↦ suffix b
+  | Phase.Int ↦ cond (decimal b) Phase.Int (suffix b)
+  | Phase.Point ↦ cond (decimal b) Phase.Fraction Phase.Reject
+  | Phase.Fraction ↦ cond (decimal b) Phase.Fraction (exponent b)
+  | Phase.Exponent ↦ cond ((eqb b 43) || (eqb b 45)) Phase.Sign (cond (decimal b) Phase.Power Phase.Reject)
+  | Phase.Sign ↦ cond (decimal b) Phase.Power Phase.Reject
+  | Phase.Power ↦ cond (decimal b) Phase.Power Phase.Reject
+  | Phase.Reject ↦ Phase.Reject
+  ]
+
+abbrev pub phase_from : Phase → List ℕ → Phase
+phase_from st [] = st
+phase_from st (x ∷ xs) = phase_from (transition st x) xs
+
+abbrev pub phase : List ℕ → Phase
+phase xs = phase_from Phase.Begin xs
+
+abbrev pub valid : List ℕ → Bool
+valid xs =
+  elim (phase xs) [
+    Phase.Begin ↦ false
+  | Phase.Minus ↦ false
+  | Phase.Zero ↦ true
+  | Phase.Int ↦ true
+  | Phase.Point ↦ false
+  | Phase.Fraction ↦ true
+  | Phase.Exponent ↦ false
+  | Phase.Sign ↦ false
+  | Phase.Power ↦ true
+  | Phase.Reject ↦ false
+  ]
+
+unfoldable pub extend : ℕ → ℕ → Option ℕ
+extend n b =
+  cond ((leb 48 b) && (leb b 57) && ((ltb n 1844674407370955161) || ((eqb n 1844674407370955161) && (leb b 53))))
+    (Some ((n * 10) + (b - 48)))
+    (None)
+
+abbrev pub accumulate : Option ℕ → ℕ → Option ℕ
+accumulate st b =
+  elim st [
+    None ↦ None
+  | Some n ↦ extend n b
+  ]
+
+abbrev pub unsigned_from : Option ℕ → List ℕ → Option ℕ
+unsigned_from st [] = st
+unsigned_from st (x ∷ xs) = unsigned_from (accumulate st x) xs
+
+abbrev pub unsigned : List ℕ → Option ℕ
+unsigned xs = unsigned_from (Some 0) xs
+
+abbrev pub date : List ℕ → Option ℕ
+date xs = cond (valid xs) (unsigned xs) None

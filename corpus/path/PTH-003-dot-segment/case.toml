@@ -1,0 +1,8 @@
+id     = "PTH-003"
+title  = "Single dot segment in path"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "dot_segment"
+refs   = ["RFC 3986 §5.2.4", "SPEC §A4.4"]
+tags   = ["path", "traversal"]
+source = 'GET /public/./admin HTTP/1.1\r\nHost: example.com\r\n\r\n'

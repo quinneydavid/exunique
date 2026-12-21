@@ -1,0 +1,453 @@
+//! The request target (SPEC.md §A4): form, allowed octets, percent-encoding, path, query.
+
+#![dialect(Rattle)]
+
+ghost {
+    from Rattle.safereq_core.specs.Accepts use http_scheme,
+        HostValue, decode as decode_spec, encoded_ok, map_list, normalize, path_ok, path_view, query_canonical, query_ok, query_view
+};
+ghost { from native.List use get_elem? };
+ghost {
+    from Rattle.safereq_core.specs.Grammar use
+        AllOf, Filled, Form as GForm, Param, QueryOk, Segments, StartsIn, Target as GTarget, TargetSyntax,
+        is_alpha as is_alpha_spec, is_digit as is_digit_spec, is_target_char as is_target_char_spec, query_text, slashed
+};
+ghost { from Rattle.safereq_core.specs.Code use HasSegment, compat_of, slice };
+ghost { from Rattle.safereq_core.specs.Target use CanonicalPath, CanonicalQuery, no_double };
+
+use crate::chars::{
+    hex_upper, hex_value, is_alpha, is_digit, is_hexdig, is_normalized_literal, is_other_whitespace,
+    is_target_char, is_unreserved, utf8_error,
+};
+use crate::profile::Profile;
+use crate::reason::Reason;
+use crate::{fail, Fail};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Form {
+    Origin,
+    /// Compat mode only: the authority to compare with Host, as offsets into the input.
+    Absolute { authority_start: usize, authority_end: usize },
+}
+
+#[derive(Drop)]
+pub struct Target {
+    /// Offset of the target's first octet.
+    pub start: usize,
+    pub form: Form,
+    pub path: Vec<Vec<u8>>,
+    pub path_raw: Vec<u8>,
+    pub query: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub query_raw: Option<Vec<u8>>,
+}
+
+/// `input[t0..t1]` is the raw target, between the request line's two SPs.
+#[total]
+pub fn parse(input: &[u8], t0: usize, t1: usize, profile: &Profile) -> Result<Target, Fail>
+    requires { (t0 < t1) × (t1 ≤ length input.now) }
+    ensures {
+        elim result [
+            Err _ ↦ (g : GTarget)
+                  → TargetSyntax (compat_of profile.now) g (slice input.now t0 t1)
+                  → path_ok (compat_of profile.now) g.segments ≡ true
+                  → leb (length g.segments) profile.now.limits.max_path_segments ≡ true
+                  → query_ok (compat_of profile.now) profile.now.limits.max_query_params g.query ≡ true
+                  → elim g.form [ GForm.origin ↦ ⊤ | GForm.absolute scheme auth ↦ (http_scheme scheme ≡ true) × (n : List ℕ) × (c : List ℕ) × HostValue auth n c ]
+                  → ⊥
+          | Ok t ↦ (g : GTarget)
+              × elim t.form [
+                  types.target-Form.Origin ↦ g.form ≡ GForm.origin
+                | types.target-Form.Absolute authority_start authority_end ↦
+                    (authority_start ≤ authority_end) × (authority_end ≤ length input.now)
+                    × ((scheme : List ℕ) × (g.form ≡ GForm.absolute scheme (slice input.now authority_start authority_end)) × (http_scheme scheme ≡ true))
+              ]
+              × TargetSyntax (compat_of profile.now) g (slice input.now t0 t1)
+              × (path_ok (compat_of profile.now) g.segments ≡ true)
+              × (leb (length g.segments) profile.now.limits.max_path_segments ≡ true)
+              × (query_ok (compat_of profile.now) profile.now.limits.max_query_params g.query ≡ true)
+              × (t.path ≡ path_view g.segments)
+              × (t.path_raw ≡ slashed (map_list normalize g.segments))
+              × (t.query ≡ query_view g.query)
+              × (t.query_raw ≡ query_canonical g.query)
+              × CanonicalPath (compat_of profile.now) t.path_raw
+              × elim t.query_raw [ None ↦ ⊤ | Some q ↦ CanonicalQuery (compat_of profile.now) q ]
+        ]
+    }
+{
+    let mut k = t0;
+    while k < t1 {
+        let b = input[k];
+        if is_other_whitespace(b) {
+            return fail(Reason::BadRequestLine, k);
+        }
+        if b == b'#' {
+            return fail(Reason::Fragment, k);
+        }
+        if !is_target_char(b) {
+            return fail(Reason::BadTargetChar, k);
+        }
+        k += 1;
+    }
+    if input[t0] == b'/' {
+        return path_and_query(input, t0, t1, Form::Origin, profile);
+    }
+    if t1 - t0 == 1 && input[t0] == b'*' {
+        return fail(Reason::UnsupportedTargetForm, t0);
+    }
+    match scheme_end(input, t0, t1) {
+        None => fail(Reason::UnsupportedTargetForm, t0),
+        Some(after_scheme) => {
+            if !profile.is_compat() {
+                return fail(Reason::AbsoluteForm, t0);
+            }
+            let scheme = &input[t0..after_scheme - 3];
+            if !(crate::chars::eq_ignore_case(scheme, b"http") || crate::chars::eq_ignore_case(scheme, b"https")) {
+                return fail(Reason::AbsoluteForm, t0);
+            }
+            let a0 = after_scheme;
+            let mut a1 = a0;
+            while a1 < t1 && input[a1] != b'/' && input[a1] != b'?' {
+                a1 += 1;
+            }
+            if a1 == a0 || a1 == t1 || input[a1] != b'/' {
+                return fail(Reason::AbsoluteForm, t0);
+            }
+            let mut target = path_and_query(input, a1, t1, Form::Absolute { authority_start: a0, authority_end: a1 }, profile)?;
+            target.start = t0;
+            Ok(target)
+        }
+    }
+}
+
+/// If `input[t0..t1]` starts with `scheme "://"` (RFC 3986 scheme), the offset after the `//`.
+#[total]
+fn scheme_end(input: &[u8], t0: usize, t1: usize) -> Option<usize>
+    requires { (t0 < t1) × (t1 ≤ length input.now) }
+    ensures {
+        elim result [
+            None ↦ (scheme : List ℕ) → (rest : List ℕ)
+                 → Filled scheme
+                 → StartsIn is_alpha_spec scheme
+                 → AllOf (λ x. is_alpha_spec x || is_digit_spec x || eqb x 43 || eqb x 45 || eqb x 46) scheme
+                 → slice input.now t0 t1 ≡ scheme ++ (58 ∷ 47 ∷ 47 ∷ rest) → ⊥
+          | Some after ↦ (t0 + 3 ≤ after) × (after ≤ t1)
+              × StartsIn is_alpha_spec (slice input.now t0 (after - 3))
+              × AllOf (λ x. is_alpha_spec x || is_digit_spec x || eqb x 43 || eqb x 45 || eqb x 46) (slice input.now t0 (after - 3))
+              × (slice input.now (after - 3) after ≡ 58 ∷ 47 ∷ 47 ∷ [])
+        ]
+    }
+{
+    if !is_alpha(input[t0]) {
+        return None;
+    }
+    let mut i = t0 + 1;
+    while i < t1 && (is_alpha(input[i]) || is_digit(input[i]) || matches!(input[i], b'+' | b'-' | b'.')) {
+        i += 1;
+    }
+    if i + 3 <= t1 && &input[i..i + 3] == b"://" { Some(i + 3) } else { None }
+}
+
+#[total]
+fn path_and_query(input: &[u8], p0: usize, t1: usize, form: Form, profile: &Profile) -> Result<Target, Fail>
+    requires {
+        (p0 < t1) × (t1 ≤ length input.now) × (get_elem? input.now p0 ≡ Some 47)
+          × AllOf is_target_char_spec (slice input.now p0 t1)
+    }
+    ensures {
+        elim result [
+            Err _ ↦ (segs : List (List ℕ)) → (q : Option (List Param))
+                  → HasSegment segs → Segments segs → QueryOk q
+                  → slice input.now p0 t1 ≡ slashed segs ++ query_text q
+                  → path_ok (compat_of profile.now) segs ≡ true
+                  → leb (length segs) profile.now.limits.max_path_segments ≡ true
+                  → query_ok (compat_of profile.now) profile.now.limits.max_query_params q ≡ true → ⊥
+          | Ok t ↦ (t.form ≡ form)
+              × ((segs : List (List ℕ)) × (q : Option (List Param)) × HasSegment segs × Segments segs × QueryOk q
+                 × (slice input.now p0 t1 ≡ slashed segs ++ query_text q)
+                 × (path_ok (compat_of profile.now) segs ≡ true)
+                 × (leb (length segs) profile.now.limits.max_path_segments ≡ true)
+                 × (query_ok (compat_of profile.now) profile.now.limits.max_query_params q ≡ true)
+                 × (t.path ≡ path_view segs)
+                 × (t.path_raw ≡ slashed (map_list normalize segs))
+                 × (t.query ≡ query_view q)
+                 × (t.query_raw ≡ query_canonical q))
+              × CanonicalPath (compat_of profile.now) t.path_raw
+              × elim t.query_raw [ None ↦ ⊤ | Some q ↦ CanonicalQuery (compat_of profile.now) q ]
+        ]
+    }
+{
+    let mut path_end = p0 + 1;
+    while path_end < t1 && input[path_end] != b'?' {
+        path_end += 1;
+    }
+    let (path, path_raw) = parse_path(input, p0, path_end, profile)?;
+    let (query, query_raw) = if path_end < t1 {
+        let (q, raw) = parse_query(input, path_end, t1, profile)?;
+        (q, Some(raw))
+    } else {
+        (Vec::new(), None)
+    };
+    Ok(Target { start: p0, form, path, path_raw, query, query_raw })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Path,
+    QueryValue,
+}
+
+/// Percent-decoding of one segment or value (§A4.3).
+#[derive(Drop)]
+struct Decoded {
+    canonical: Vec<u8>,
+    decoded: Vec<u8>,
+    /// For each decoded octet, the offset of what it came from.
+    origins: Vec<usize>,
+}
+
+#[total]
+fn decode(input: &[u8], s: usize, e: usize, part: Part, profile: &Profile) -> Result<Decoded, Fail>
+    requires { (s ≤ e) × (e ≤ length input.now) }
+    ensures {
+        elim result [
+            Err _ ↦ encoded_ok (compat_of profile.now)
+                      (elim part [ types.target-Part.Path ↦ true | types.target-Part.QueryValue ↦ false ])
+                      (slice input.now s e) ≡ false
+          | Ok d ↦ (d.canonical ≡ normalize (slice input.now s e))
+                 × (d.decoded ≡ decode_spec (slice input.now s e))
+                 × (encoded_ok (compat_of profile.now)
+                      (elim part [ types.target-Part.Path ↦ true | types.target-Part.QueryValue ↦ false ])
+                      (slice input.now s e) ≡ true)
+        ]
+    }
+{
+    let mut d = Decoded { canonical: Vec::new(), decoded: Vec::new(), origins: Vec::new() };
+    let mut k = s;
+    while k < e {
+        let b = input[k];
+        if b != b'%' {
+            d.canonical.push(b);
+            d.decoded.push(b);
+            d.origins.push(k);
+            if double_encoded(&d.decoded) && !profile.is_compat() {
+                return fail(Reason::DoubleEncoding, d.origins[d.origins.len() - 3]);
+            }
+            k += 1;
+            continue;
+        }
+        if k + 2 >= e || !is_hexdig(input[k + 1]) || !is_hexdig(input[k + 2]) {
+            return fail(Reason::BadPercent, k);
+        }
+        let o = hex_value(input[k + 1]) * 16 + hex_value(input[k + 2]);
+        if matches!(part, Part::Path) {
+            if o == b'/' || o == b'\\' {
+                return fail(Reason::EncodedSeparator, k);
+            }
+            if o == b'.' {
+                return fail(Reason::EncodedDot, k);
+            }
+        }
+        if o < 0x20 || o == 0x7F {
+            return fail(Reason::EncodedControl, k);
+        }
+        if is_normalized_literal(o) {
+            d.canonical.push(o);
+        } else {
+            d.canonical.push(b'%');
+            d.canonical.push(hex_upper(o >> 4));
+            d.canonical.push(hex_upper(o));
+        }
+        d.decoded.push(o);
+        d.origins.push(k);
+        if double_encoded(&d.decoded) && !profile.is_compat() {
+            return fail(Reason::DoubleEncoding, d.origins[d.origins.len() - 3]);
+        }
+        k += 3;
+    }
+    if let Some(bad) = utf8_error(&d.decoded) {
+        return fail(Reason::BadUtf8, d.origins[bad]);
+    }
+    Ok(d)
+}
+
+/// §A4.4. `input[p0]` is `/`; the path ends before `path_end`.
+#[total]
+fn parse_path(input: &[u8], p0: usize, path_end: usize, profile: &Profile) -> Result<(Vec<Vec<u8>>, Vec<u8>), Fail>
+    requires {
+        (p0 < path_end) × (path_end ≤ length input.now) × (get_elem? input.now p0 ≡ Some 47)
+          × AllOf (λ x. not (eqb x 63)) (slice input.now p0 path_end)
+          × AllOf is_target_char_spec (slice input.now p0 path_end)
+    }
+    ensures {
+        elim result [
+            Err _ ↦ (segs : List (List ℕ)) → HasSegment segs → Segments segs
+                  → slice input.now p0 path_end ≡ slashed segs
+                  → path_ok (compat_of profile.now) segs ≡ true
+                  → leb (length segs) profile.now.limits.max_path_segments ≡ true → ⊥
+          | Ok r ↦ (segs : List (List ℕ)) × HasSegment segs × Segments segs × (slice input.now p0 path_end ≡ slashed segs)
+              × (path_ok (compat_of profile.now) segs ≡ true)
+              × (leb (length segs) profile.now.limits.max_path_segments ≡ true)
+              × (r.0 ≡ path_view segs)
+              × (r.1 ≡ slashed (map_list normalize segs))
+              × CanonicalPath (compat_of profile.now) r.1
+        ]
+    }
+{
+    let mut segments: Vec<Vec<u8>> = Vec::new();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut count = 0;
+    let mut seg_start = p0 + 1;
+    'seg: loop {
+        let mut seg_end = seg_start;
+        while seg_end < path_end && input[seg_end] != b'/' {
+            seg_end += 1;
+        }
+        count += 1;
+        if count > profile.limits().max_path_segments {
+            return fail(Reason::PathTooDeep, seg_start - 1);
+        }
+        let last = seg_end == path_end;
+        if seg_start == seg_end {
+            if !last {
+                return fail(Reason::EmptySegment, seg_start);
+            }
+            if count == 1 {
+                raw.push(b'/');
+                return Ok((segments, raw));
+            }
+            if !profile.is_compat() {
+                return fail(Reason::TrailingSlash, seg_start - 1);
+            }
+            raw.push(b'/');
+            segments.push(Vec::new());
+            return Ok((segments, raw));
+        }
+        let d = decode(input, seg_start, seg_end, Part::Path, profile)?;
+        if d.decoded.as_slice() == b"." || d.decoded.as_slice() == b".." {
+            return fail(Reason::DotSegment, seg_start);
+        }
+        raw.push(b'/');
+        raw.extend_from_slice(&d.canonical);
+        segments.push(d.decoded);
+        if last {
+            return Ok((segments, raw));
+        }
+        seg_start = seg_end + 1;
+    }
+}
+
+/// SPEC.md §A4.3 double encoding, on the decoded octets: the last three are `%` and two hex digits, however
+/// each was written (`%25AB`, `%25%41B`, `%25%41%42`). A literal `%` always starts an escape, so a decoded `%`
+/// came from `%25`. Checking raw octets only would let `%25%41B` through to the canonical `%25AB`, which strict
+/// mode refuses (T5) and a backend that decodes again reads as 0xAB.
+#[total]
+fn double_encoded(decoded: &[u8]) -> bool
+    ensures { result ≡ true → (3 ≤ length decoded.now) × (no_double decoded.now ≡ false) }
+    ensures {
+        result ≡ false → (xs : List ℕ) → (x : ℕ) → decoded.now ≡ xs ++ (x ∷ [])
+          → no_double xs ≡ true → no_double decoded.now ≡ true
+    }
+{
+    let n = decoded.len();
+    n >= 3 && decoded[n - 3] == b'%' && is_hexdig(decoded[n - 2]) && is_hexdig(decoded[n - 1])
+}
+
+#[total]
+fn has_param(params: &[(Vec<u8>, Option<Vec<u8>>)], name: &[u8]) -> bool
+    ensures {
+        elim result [
+            false ↦ (i : ℕ) → (p : Param) → get_elem? params.now i ≡ Some p → p.0 ≢ name.now
+          | true ↦ (i : ℕ) × (p : Param) × (get_elem? params.now i ≡ Some p) × (p.0 ≡ name.now)
+        ]
+    }
+{
+    let mut i = 0;
+    while i < params.len() {
+        if params[i].0.as_slice() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// §A4.5. `input[q]` is the `?`; the query ends before `q1`.
+#[total]
+fn parse_query(
+    input: &[u8],
+    q: usize,
+    q1: usize,
+    profile: &Profile,
+) -> Result<(Vec<(Vec<u8>, Option<Vec<u8>>)>, Vec<u8>), Fail>
+    requires {
+        (q < q1) × (q1 ≤ length input.now) × (get_elem? input.now q ≡ Some 63)
+          × AllOf is_target_char_spec (slice input.now q q1)
+    }
+    ensures {
+        elim result [
+            Err _ ↦ (ps : List Param) → QueryOk (Some ps)
+                  → slice input.now q q1 ≡ query_text (Some ps)
+                  → query_ok (compat_of profile.now) profile.now.limits.max_query_params (Some ps) ≡ true → ⊥
+          | Ok r ↦ (ps : List Param) × QueryOk (Some ps) × (slice input.now q q1 ≡ query_text (Some ps))
+              × (query_ok (compat_of profile.now) profile.now.limits.max_query_params (Some ps) ≡ true)
+              × (r.0 ≡ query_view (Some ps))
+              × (Some r.1 ≡ query_canonical (Some ps))
+              × CanonicalQuery (compat_of profile.now) r.1
+        ]
+    }
+{
+    let q0 = q + 1;
+    if q0 == q1 {
+        return fail(Reason::EmptyQuery, q);
+    }
+    let mut params: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut k = q0;
+    'param: loop {
+        let mut p_end = k;
+        while p_end < q1 && input[p_end] != b'&' {
+            p_end += 1;
+        }
+        if p_end == k {
+            return fail(Reason::EmptyParam, if k == q1 { k - 1 } else { k });
+        }
+        if params.len() >= profile.limits().max_query_params {
+            return fail(Reason::TooManyParams, k);
+        }
+        let mut name_end = k;
+        while name_end < p_end && input[name_end] != b'=' {
+            if !is_unreserved(input[name_end]) {
+                return fail(Reason::BadParamName, name_end);
+            }
+            name_end += 1;
+        }
+        if name_end == k {
+            return fail(Reason::BadParamName, k);
+        }
+        let name = &input[k..name_end];
+        let value = if name_end < p_end {
+            Some(decode(input, name_end + 1, p_end, Part::QueryValue, profile)?)
+        } else {
+            None
+        };
+        if !profile.is_compat() && has_param(&params, name) {
+            return fail(Reason::DuplicateParam, k);
+        }
+        if !params.is_empty() {
+            raw.push(b'&');
+        }
+        raw.extend_from_slice(name);
+        match value {
+            Some(d) => {
+                raw.push(b'=');
+                raw.extend_from_slice(&d.canonical);
+                params.push((name.to_vec(), Some(d.decoded)));
+            }
+            None => params.push((name.to_vec(), None)),
+        }
+        if p_end == q1 {
+            return Ok((params, raw));
+        }
+        k = p_end + 1;
+    }
+}

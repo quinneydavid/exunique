@@ -1,0 +1,9 @@
+id               = "QRY-002C"
+title            = "Duplicate query parameter name preserved in order in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["SPEC §A4.5", "SPEC §A8"]
+tags             = ["query", "hpp", "compat"]
+source           = 'GET /?role=user&role=admin HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /?role=user&role=admin HTTP/1.1\r\nhost: example.com\r\n\r\n'
+view_query       = ['role=user', 'role=admin']

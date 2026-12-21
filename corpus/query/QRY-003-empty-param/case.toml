@@ -1,0 +1,8 @@
+id     = "QRY-003"
+title  = "Empty query parameter from consecutive ampersands"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "empty_param"
+refs   = ["SPEC §A4.5"]
+tags   = ["query"]
+source = 'GET /?a=1&&b=2 HTTP/1.1\r\nHost: example.com\r\n\r\n'

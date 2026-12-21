@@ -1,0 +1,222 @@
+-- SPEC.md §B4, T6: how a recipient conforming to RFC 9112 may read a request's framing, with every latitude the
+-- RFC grants a recipient as a choice (`Lenience`). `Reads len stream body after` says such a recipient reads one
+-- request from the front of `stream` (the connection's octets), with decoded body `body`, and leaves `after`
+-- (the next request) on the connection. Where RFC 9112 is silent the model is lenient (bare LF also ends chunk
+-- lines, CL list values need only be numerically equal): more readings make T6 stronger, not weaker.
+-- What a recipient reads into the request line or the fields' other meaning is not framing and is left open.
+-- Other deliberate over-approximations (each only adds readings): chunk extensions are checked by their first
+-- octet, trailers are any lines, transfer-coding lists are split on every comma (quoted parameters are not
+-- modelled), an obs-fold keeps its indentation, and an empty framing field reads as absent (RFC 9112 §6.3 makes
+-- it invalid, so a conforming recipient has no reading at all there; SafeReq refuses it).
+from Prim.Native.Nat use ℕ, suc, zero
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, reverse
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, CR, Filled, LF, SP, StartsIn, chunked_word, content_length, dec_from, hex_from, is_digit, is_hexdig,
+  is_ws, lowered, same, transfer_encoding, values_named
+
+-- The latitude RFC 9112 grants a recipient; `false` is the strict reading.
+pub record Lenience : Type 0 where
+  -- §2.2: a single LF is a line terminator, and a CR just before it is ignored.
+  pub bare_lf : Bool
+  -- §2.2: each bare CR is replaced by SP (otherwise the element is invalid).
+  pub cr_as_sp : Bool
+  -- §5.2: each obs-fold is replaced by SP (otherwise the request is rejected).
+  pub join_folds : Bool
+  -- §6.3 (3): with both Transfer-Encoding and Content-Length, Transfer-Encoding overrides (otherwise an error).
+  pub te_over_cl : Bool
+  -- §6.3 (5): a Content-Length list whose values are all the same is that value (otherwise invalid).
+  pub cl_list : Bool
+
+-- Lines (§2.2) ------------------------------------------------------------------------------------------------
+
+abbrev pub cr_to_sp : List ℕ → List ℕ
+cr_to_sp [] = []
+cr_to_sp (x ∷ xs) = (cond (eqb x CR) SP x) ∷ cr_to_sp xs
+
+-- A line's octets as the recipient takes them: with no bare CR, or (cr_as_sp) with each replaced by SP.
+abbrev pub Element : Lenience → List ℕ → List ℕ → Type 0
+Element len text line =
+  (AllOf (λ x. not (eqb x CR)) text × (line ≡ text)) ⊎ ((len.cr_as_sp ≡ true) × (line ≡ cr_to_sp text))
+
+-- One line read from the front of `s`, up to the first LF: it ends with CRLF, or (bare_lf) with a LF that no CR
+-- precedes. `after` is what follows the LF.
+abbrev pub ReadLine : Lenience → List ℕ → List ℕ → List ℕ → Type 0
+ReadLine len s line after =
+  (raw text : List ℕ) × AllOf (λ x. not (eqb x LF)) raw × (s ≡ raw ++ (LF ∷ after))
+  × ((raw ≡ text ++ (CR ∷ []))
+     ⊎ ((len.bare_lf ≡ true) × (raw ≡ text) × StartsIn (λ x. not (eqb x CR)) (reverse text)))
+  × Element len text line
+
+-- §2.2: `n` empty lines before the request line, ignored.
+abbrev pub SkipEmpty : Lenience → ℕ → List ℕ → List ℕ → Type 0
+SkipEmpty len zero s t = s ≡ t
+SkipEmpty len (suc n) s t = (mid : List ℕ) × ReadLine len s [] mid × SkipEmpty len n mid t
+
+-- Non-empty lines, then the empty line that ends the section (§2.2 header section, §7.1.2 trailer section).
+abbrev pub LinesTo : Lenience → List ℕ → List (List ℕ) → List ℕ → Type 0
+LinesTo len s [] after = ReadLine len s [] after
+LinesTo len s (l ∷ ls) after = (mid : List ℕ) × Filled l × ReadLine len s l mid × LinesTo len mid ls after
+
+-- Fields (§2.2, §5.1, §5.2) -----------------------------------------------------------------------------------
+
+abbrev pub ws_start : List ℕ → Bool
+ws_start [] = false
+ws_start (x ∷ xs) = is_ws x
+
+-- Every line starts with whitespace.
+abbrev pub AllWs : List (List ℕ) → Type 0
+AllWs [] = Unit
+AllWs (l ∷ ls) = (ws_start l ≡ true) × AllWs ls
+
+abbrev pub trim_left : List ℕ → List ℕ
+trim_left [] = []
+trim_left (x ∷ xs) = cond (is_ws x) (trim_left xs) (x ∷ xs)
+
+-- §5.1: the field line value without leading and trailing OWS.
+abbrev pub trim : List ℕ → List ℕ
+trim v = reverse (trim_left (reverse (trim_left v)))
+
+-- A field line and its continuation lines.
+abbrev pub Group : Type 0
+Group = List ℕ × List (List ℕ)
+
+abbrev pub flatten : List Group → List (List ℕ)
+flatten [] = []
+flatten ((l, cs) ∷ gs) = l ∷ (cs ++ flatten gs)
+
+-- §5.2: each obs-fold replaced by SP.
+abbrev pub folded : List ℕ → List (List ℕ) → List ℕ
+folded v [] = v
+folded v (c ∷ cs) = folded (v ++ (SP ∷ c)) cs
+
+-- §5.1, §5.2: the name is everything before the first ":", with no whitespace before the colon (a server MUST
+-- reject that); continuation lines (obs-fold) only when the recipient unfolds them.
+abbrev pub FieldOf : Lenience → Group → List ℕ × List ℕ → Type 0
+FieldOf len (l, cs) (name, value) =
+  (rest : List ℕ) × (l ≡ name ++ (58 ∷ rest)) × Filled name × AllOf (λ x. not (eqb x 58)) name
+  × StartsIn (λ x. not (is_ws x)) (reverse name) × (ws_start l ≡ false)
+  × AllWs cs × ((cs ≡ []) ⊎ (len.join_folds ≡ true))
+  × (value ≡ trim (folded rest cs))
+
+abbrev pub FieldsOf : Lenience → List Group → List (List ℕ × List ℕ) → Type 0
+FieldsOf len [] [] = Unit
+FieldsOf len [] (_ ∷ _) = ⊥
+FieldsOf len (_ ∷ _) [] = ⊥
+FieldsOf len (g ∷ gs) (f ∷ fs) = FieldOf len g f × FieldsOf len gs fs
+
+-- §2.2: whitespace-preceded lines right after the request line are consumed without processing; the rest of
+-- the header section is fields.
+abbrev pub HeaderFields : Lenience → List (List ℕ) → List (List ℕ × List ℕ) → Type 0
+HeaderFields len fls fields =
+  (dropped : List (List ℕ)) × (gs : List Group)
+  × AllWs dropped × (fls ≡ dropped ++ flatten gs) × FieldsOf len gs fields
+
+-- Lists (RFC 9110 §5.3, §5.6.1) -------------------------------------------------------------------------------
+
+abbrev pub split_commas : List ℕ → List (List ℕ)
+split_commas [] = [] ∷ []
+split_commas (x ∷ xs) = cond (eqb x 44) ([] ∷ split_commas xs) (push x (split_commas xs))
+  where
+    push : ℕ → List (List ℕ) → List (List ℕ)
+    push y [] = (y ∷ []) ∷ []
+    push y (p ∷ ps) = (y ∷ p) ∷ ps
+
+-- The fields' values combined into one list (§5.3); elements trimmed, empty elements ignored (§5.6.1.2).
+abbrev pub elements : List (List ℕ) → List (List ℕ)
+elements [] = []
+elements (v ∷ vs) = keep (split_commas v) ++ elements vs
+  where
+    keep : List (List ℕ) → List (List ℕ)
+    keep [] = []
+    keep (e ∷ es) = cond (same (trim e) []) (keep es) (trim e ∷ keep es)
+
+-- Framing (§6.3) ----------------------------------------------------------------------------------------------
+
+pub data Frame : Type 0 where
+  frame_none : Frame
+  frame_length : ℕ → Frame
+  frame_chunked : Frame
+
+abbrev pub last_of : List (List ℕ) → List ℕ
+last_of [] = []
+last_of (e ∷ []) = e
+last_of (e ∷ (f ∷ r)) = last_of (f ∷ r)
+
+-- A transfer-coding's name: up to OWS or ";" (RFC 9110 §10.1.4).
+abbrev pub coding_name : List ℕ → List ℕ
+coding_name [] = []
+coding_name (x ∷ xs) = cond (is_ws x || eqb x 59) [] (x ∷ coding_name xs)
+
+-- Content-Length = 1*DIGIT (RFC 9110 §8.6); leading zeros are allowed.
+abbrev pub cl_digits : List ℕ → Bool
+cl_digits [] = false
+cl_digits (x ∷ xs) = is_digit x && rest xs
+  where
+    rest : List ℕ → Bool
+    rest [] = true
+    rest (y ∷ ys) = is_digit y && rest ys
+
+-- Every element is a valid Content-Length of value n.
+abbrev pub AllCl : List (List ℕ) → ℕ → Type 0
+AllCl [] n = Unit
+AllCl (e ∷ es) n = (cl_digits e ≡ true) × (dec_from 0 e ≡ n) × AllCl es n
+
+abbrev pub FrameOf : Lenience → List (List ℕ × List ℕ) → Frame → Type 0
+FrameOf len fields frame =
+  Decide (elements (values_named transfer_encoding fields)) (elements (values_named content_length fields))
+  where
+    Decide : List (List ℕ) → List (List ℕ) → Type 0
+    -- (7) a request with neither has no body
+    Decide [] [] = frame ≡ frame_none
+    -- (5), (6) Content-Length without Transfer-Encoding
+    Decide [] (c ∷ cs) =
+      (n : ℕ) × AllCl (c ∷ cs) n × ((cs ≡ []) ⊎ (len.cl_list ≡ true)) × (frame ≡ frame_length n)
+    -- (3), (4) Transfer-Encoding: in a request, chunked must be the final coding; it overrides Content-Length
+    Decide (t ∷ ts) cls =
+      (same (lowered (coding_name (last_of (t ∷ ts)))) chunked_word ≡ true)
+      × ((cls ≡ []) ⊎ (len.te_over_cl ≡ true)) × (frame ≡ frame_chunked)
+
+-- Chunked (§7.1) ----------------------------------------------------------------------------------------------
+
+-- `chunk-size [ chunk-ext ]`: 1*HEXDIG, then extensions that start with BWS or ";" and are ignored (§7.1.1).
+abbrev pub SizeLine : List ℕ → List ℕ → Type 0
+SizeLine line size =
+  (ext : List ℕ) × (line ≡ size ++ ext) × Filled size × AllOf is_hexdig size
+  × StartsIn (λ x. is_ws x || eqb x 59) ext
+
+-- The data chunks `ds` (each chunk-size octets, then a line end), then the last chunk (a size of zero), the
+-- trailer section and the final empty line (§7.1, §7.1.3).
+abbrev pub ChunksRead : Lenience → List ℕ → List (List ℕ) → List ℕ → Type 0
+ChunksRead len s [] after =
+  (line size mid : List ℕ) × (trailer : List (List ℕ))
+  × ReadLine len s line mid × SizeLine line size × (hex_from 0 size ≡ 0) × LinesTo len mid trailer after
+ChunksRead len s (d ∷ ds) after =
+  (line size mid next : List ℕ) × (s2 : List ℕ)
+  × ReadLine len s line mid × SizeLine line size × Filled d × (hex_from 0 size ≡ length d)
+  × (mid ≡ d ++ next) × ReadLine len next [] s2 × ChunksRead len s2 ds after
+
+abbrev pub concat : List (List ℕ) → List ℕ
+concat [] = []
+concat (d ∷ ds) = d ++ concat ds
+
+abbrev pub BodyRead : Lenience → Frame → List ℕ → List ℕ → List ℕ → Type 0
+BodyRead len frame_none s body after = (body ≡ []) × (after ≡ s)
+BodyRead len (frame_length n) s body after = (s ≡ body ++ after) × (length body ≡ n)
+BodyRead len frame_chunked s body after =
+  (ds : List (List ℕ)) × ChunksRead len s ds after × (body ≡ concat ds)
+
+-- The request ----------------------------------------------------------------------------------------------------
+
+-- A recipient with these choices reads one request from the front of `stream`: empty lines it ignores, the
+-- request line, the header section, the framing it decides, the body; `after` stays on the connection.
+abbrev pub Reads : Lenience → List ℕ → List ℕ → List ℕ → Type 0
+Reads len stream body after =
+  (n : ℕ) × (s1 s2 : List ℕ) × (rl : List ℕ) × (fls : List (List ℕ)) × (fields : List (List ℕ × List ℕ))
+  × (frame : Frame)
+  × SkipEmpty len n stream s1 × LinesTo len s1 (rl ∷ fls) s2 × HeaderFields len fls fields
+  × FrameOf len fields frame × BodyRead len frame s2 body after

@@ -1,0 +1,8 @@
+id     = "PTH-001"
+title  = "Empty path segment from double slash"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "empty_segment"
+refs   = ["CVE-2026-72533", "SPEC §A4.4"]
+tags   = ["path", "bypass"]
+source = 'GET /admin//users HTTP/1.1\r\nHost: example.com\r\n\r\n'

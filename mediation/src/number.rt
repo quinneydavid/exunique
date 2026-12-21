@@ -1,0 +1,195 @@
+//! RFC 8259 §6 number grammar and checked unsigned decimal conversion for NumericDate.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Number as model };
+
+#[derive(Clone, Copy)]
+pub(crate) enum Phase {
+    Begin,
+    Minus,
+    Zero,
+    Int,
+    Point,
+    Fraction,
+    Exponent,
+    Sign,
+    Power,
+    Reject,
+}
+
+#[total]
+fn decimal(b: u8) -> bool
+    ensures { result ≡ model.decimal b }
+{
+    b'0' <= b && b <= b'9'
+}
+
+#[total]
+fn integer(b: u8) -> Phase
+    ensures { result ≡ model.integer b }
+{
+    if b == b'0' {
+        Phase::Zero
+    } else if decimal(b) {
+        Phase::Int
+    } else {
+        Phase::Reject
+    }
+}
+
+#[total]
+fn exponent(b: u8) -> Phase
+    ensures { result ≡ model.exponent b }
+{
+    if b == b'E' || b == b'e' {
+        Phase::Exponent
+    } else {
+        Phase::Reject
+    }
+}
+
+#[total]
+fn suffix(b: u8) -> Phase
+    ensures { result ≡ model.suffix b }
+{
+    if b == b'.' {
+        Phase::Point
+    } else {
+        exponent(b)
+    }
+}
+
+#[total]
+fn transition(st: Phase, b: u8) -> Phase
+    ensures { result ≡ model.transition st b }
+{
+    match st {
+        Phase::Begin => {
+            if b == b'-' {
+                Phase::Minus
+            } else {
+                integer(b)
+            }
+        }
+        Phase::Minus => integer(b),
+        Phase::Zero => suffix(b),
+        Phase::Int => {
+            if decimal(b) {
+                Phase::Int
+            } else {
+                suffix(b)
+            }
+        }
+        Phase::Point => {
+            if decimal(b) {
+                Phase::Fraction
+            } else {
+                Phase::Reject
+            }
+        }
+        Phase::Fraction => {
+            if decimal(b) {
+                Phase::Fraction
+            } else {
+                exponent(b)
+            }
+        }
+        Phase::Exponent => {
+            if b == b'+' || b == b'-' {
+                Phase::Sign
+            } else if decimal(b) {
+                Phase::Power
+            } else {
+                Phase::Reject
+            }
+        }
+        Phase::Sign => {
+            if decimal(b) {
+                Phase::Power
+            } else {
+                Phase::Reject
+            }
+        }
+        Phase::Power => {
+            if decimal(b) {
+                Phase::Power
+            } else {
+                Phase::Reject
+            }
+        }
+        Phase::Reject => Phase::Reject,
+    }
+}
+
+#[total]
+fn phase(xs: &[u8]) -> Phase
+    ensures { result ≡ model.phase xs.now }
+{
+    let mut st = Phase::Begin;
+    for &x in xs {
+        st = transition(st, x);
+    }
+    st
+}
+
+#[total]
+pub(crate) fn valid(xs: &[u8]) -> bool
+    ensures { result ≡ model.valid xs.now }
+{
+    match phase(xs) {
+        Phase::Begin => false,
+        Phase::Minus => false,
+        Phase::Zero => true,
+        Phase::Int => true,
+        Phase::Point => false,
+        Phase::Fraction => true,
+        Phase::Exponent => false,
+        Phase::Sign => false,
+        Phase::Power => true,
+        Phase::Reject => false,
+    }
+}
+
+#[total]
+fn extend(n: u64, b: u8) -> Option<u64>
+    ensures { result ≡ model.extend n b }
+{
+    // Check against the quotient and remainder of u64::MAX divided by ten.
+    if b'0' <= b && b <= b'9' && (n < 1844674407370955161 || (n == 1844674407370955161 && b <= b'5')) {
+        Some(n * 10 + (b - b'0') as u64)
+    } else {
+        None
+    }
+}
+
+#[total]
+fn accumulate(st: Option<u64>, b: u8) -> Option<u64>
+    ensures { result ≡ model.accumulate st b }
+{
+    match st {
+        None => None,
+        Some(n) => extend(n, b),
+    }
+}
+
+#[total]
+fn unsigned(xs: &[u8]) -> Option<u64>
+    ensures { result ≡ model.unsigned xs.now }
+{
+    let mut st = Some(0);
+    for &x in xs {
+        st = accumulate(st, x);
+    }
+    st
+}
+
+#[total]
+pub(crate) fn date(xs: &[u8]) -> Option<u64>
+    ensures { result ≡ model.date xs.now }
+{
+    if valid(xs) {
+        unsigned(xs)
+    } else {
+        None
+    }
+}

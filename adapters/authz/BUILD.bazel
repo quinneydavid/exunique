@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "safereq_authz",
+    deps = [
+        "//adapters/authz/lib:authz",
+        "//core:safereq_core",
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+)

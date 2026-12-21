@@ -1,0 +1,8 @@
+id     = "HDR-016"
+title  = "Lowercase method get rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "method_not_allowed"
+refs   = ["RFC 9110 §9.1", "SPEC §A3"]
+tags   = ["headers", "request-line", "method"]
+source = 'get / HTTP/1.1\r\nHost: example.com\r\n\r\n'

@@ -1,0 +1,8 @@
+id     = "QRY-008"
+title  = "Invalid percent-encoding in query value rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_percent"
+refs   = ["RFC 3986 §2.1", "SPEC §A4.3"]
+tags   = ["query", "encoding"]
+source = 'GET /?q=%zz HTTP/1.1\r\nHost: example.com\r\n\r\n'

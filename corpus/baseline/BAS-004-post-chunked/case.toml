@@ -1,0 +1,8 @@
+id               = "BAS-004"
+title            = "POST with chunked body de-chunked to Content-Length"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 9112 §7.1", "SPEC §A5.6", "SPEC §A6"]
+tags             = ["baseline", "framing", "chunked"]
+source           = 'POST /up HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n'
+canonical_source = 'POST /up HTTP/1.1\r\nhost: example.com\r\ncontent-length: 5\r\n\r\nhello'

@@ -1,0 +1,292 @@
+//! RFC 8259 lexical analysis. Preserve numeric spellings and decode string escapes.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Lex as model };
+
+use crate::codec::append;
+
+#[derive(Drop, Clone)]
+pub(crate) enum Atom {
+    Punct(u8),
+    StringLit(Vec<u8>),
+    Bare(Vec<u8>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Escape {
+    Plain,
+    Slash,
+    // Hex digits left, accumulated code unit, pending high surrogate or zero.
+    Digits(u8, u32, u32),
+    PairSlash(u32),
+    PairU(u32),
+}
+
+#[derive(Drop, Clone)]
+pub(crate) enum Lexer {
+    Gap(Vec<Atom>),
+    Word(Vec<Atom>, Vec<u8>),
+    Quoted(Vec<Atom>, Vec<u8>, Escape),
+    Broken,
+}
+
+#[total]
+fn valid_utf8(xs: &[u8]) -> bool
+    ensures { result ≡ model.valid_utf8 xs.now }
+{
+    match safereq_core::utf8_error(xs) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+#[total]
+fn emit(ts: Vec<Atom>, v: Atom) -> Vec<Atom>
+    ensures { result ≡ model.emit ts v }
+{
+    let mut out = ts;
+    out.push(v);
+    out
+}
+
+#[total]
+fn trail(n: u32) -> u8
+    ensures { result ≡ model.trail n }
+{
+    (128 + (n % 64)) as u8
+}
+
+#[total]
+fn encode(buf: Vec<u8>, n: u32) -> Vec<u8>
+    ensures { result ≡ model.encode buf n }
+{
+    if n < 128 {
+        append(buf, n as u8)
+    } else if n < 2048 {
+        append(append(buf, (192 + n / 64) as u8), trail(n))
+    } else if n < 65536 {
+        append(
+            append(append(buf, (224 + n / 4096) as u8), trail(n / 64)),
+            trail(n),
+        )
+    } else {
+        append(
+            append(
+                append(append(buf, (240 + (n / 262144) % 8) as u8), trail(n / 4096)),
+                trail(n / 64),
+            ),
+            trail(n),
+        )
+    }
+}
+
+#[total]
+fn unit(ts: Vec<Atom>, buf: Vec<u8>, hi: u32, n: u32) -> Lexer
+    ensures { result ≡ model.unit ts buf hi n }
+{
+    if hi != 0 {
+        if 0xdc00 <= n && n <= 0xdfff {
+            Lexer::Quoted(
+                ts,
+                encode(buf, 0x10000 + (hi % 1024) * 1024 + n % 1024),
+                Escape::Plain,
+            )
+        } else {
+            Lexer::Broken
+        }
+    } else if 0xd800 <= n && n < 0xdc00 {
+        Lexer::Quoted(ts, buf, Escape::PairSlash(n))
+    } else if 0xdc00 <= n && n <= 0xdfff {
+        Lexer::Broken
+    } else {
+        Lexer::Quoted(ts, encode(buf, n), Escape::Plain)
+    }
+}
+
+#[total]
+fn hex_digit(b: u8) -> u32
+    ensures { result ≡ model.hex_digit b }
+{
+    if b'0' <= b && b <= b'9' {
+        (b - b'0') as u32
+    } else if b'A' <= b && b <= b'F' {
+        (b - b'A' + 10) as u32
+    } else if b'a' <= b && b <= b'f' {
+        (b - b'a' + 10) as u32
+    } else {
+        16
+    }
+}
+
+#[total]
+fn digit(ts: Vec<Atom>, buf: Vec<u8>, left: u8, acc: u32, hi: u32, d: u32) -> Lexer
+    ensures { result ≡ model.digit ts buf left acc hi d }
+{
+    if 16 <= d {
+        Lexer::Broken
+    } else if 1 < left {
+        Lexer::Quoted(ts, buf, Escape::Digits(left - 1, (acc % 4096) * 16 + d, hi))
+    } else {
+        unit(ts, buf, hi, (acc % 4096) * 16 + d)
+    }
+}
+
+#[total]
+fn escaped(b: u8) -> u8
+    ensures { result ≡ model.escaped b }
+{
+    if b == b'"' || b == b'\\' || b == b'/' {
+        b
+    } else if b == b'b' {
+        8
+    } else if b == b'f' {
+        12
+    } else if b == b'n' {
+        10
+    } else if b == b'r' {
+        13
+    } else if b == b't' {
+        9
+    } else {
+        0
+    }
+}
+
+#[total]
+fn escape(ts: Vec<Atom>, buf: Vec<u8>, b: u8) -> Lexer
+    ensures { result ≡ model.escape ts buf b }
+{
+    if b == b'u' {
+        Lexer::Quoted(ts, buf, Escape::Digits(4, 0, 0))
+    } else if escaped(b) == 0 {
+        Lexer::Broken
+    } else {
+        Lexer::Quoted(ts, append(buf, escaped(b)), Escape::Plain)
+    }
+}
+
+#[total]
+fn plain(ts: Vec<Atom>, buf: Vec<u8>, b: u8) -> Lexer
+    ensures { result ≡ model.plain ts buf b }
+{
+    if b < b' ' {
+        Lexer::Broken
+    } else if b == b'"' {
+        Lexer::Gap(emit(ts, Atom::StringLit(buf)))
+    } else if b == b'\\' {
+        Lexer::Quoted(ts, buf, Escape::Slash)
+    } else {
+        Lexer::Quoted(ts, append(buf, b), Escape::Plain)
+    }
+}
+
+#[total]
+fn string_step(ts: Vec<Atom>, buf: Vec<u8>, esc: Escape, b: u8) -> Lexer
+    ensures { result ≡ model.string_step ts buf esc b }
+{
+    match esc {
+        Escape::Plain => plain(ts, buf, b),
+        Escape::Slash => escape(ts, buf, b),
+        Escape::Digits(left, acc, hi) => digit(ts, buf, left, acc, hi, hex_digit(b)),
+        Escape::PairSlash(h) => {
+            if b == b'\\' {
+                Lexer::Quoted(ts, buf, Escape::PairU(h))
+            } else {
+                Lexer::Broken
+            }
+        }
+        Escape::PairU(k) => {
+            if b == b'u' {
+                Lexer::Quoted(ts, buf, Escape::Digits(4, 0, k))
+            } else {
+                Lexer::Broken
+            }
+        }
+    }
+}
+
+#[total]
+fn space(b: u8) -> bool
+    ensures { result ≡ model.space b }
+{
+    b == b' ' || b == b'\n' || b == b'\r' || b == b'\t'
+}
+
+#[total]
+fn punct(b: u8) -> bool
+    ensures { result ≡ model.punct b }
+{
+    b == b'{' || b == b'}' || b == b'[' || b == b']' || b == b',' || b == b':'
+}
+
+#[total]
+fn start(ts: Vec<Atom>, b: u8) -> Lexer
+    ensures { result ≡ model.start ts b }
+{
+    if space(b) {
+        Lexer::Gap(ts)
+    } else if b == b'"' {
+        Lexer::Quoted(ts, vec![], Escape::Plain)
+    } else if punct(b) {
+        Lexer::Gap(emit(ts, Atom::Punct(b)))
+    } else {
+        Lexer::Word(ts, vec![b])
+    }
+}
+
+#[total]
+fn word_step(ts: Vec<Atom>, buf: Vec<u8>, b: u8) -> Lexer
+    ensures { result ≡ model.word_step ts buf b }
+{
+    if space(b) || punct(b) || b == b'"' {
+        start(emit(ts, Atom::Bare(buf)), b)
+    } else {
+        Lexer::Word(ts, append(buf, b))
+    }
+}
+
+#[total]
+fn lex_step(st: Lexer, b: u8) -> Lexer
+    ensures { result ≡ model.lex_step st b }
+{
+    match st {
+        Lexer::Gap(ts) => start(ts, b),
+        Lexer::Word(ws, buf) => word_step(ws, buf, b),
+        Lexer::Quoted(qs, txt, e) => string_step(qs, txt, e, b),
+        Lexer::Broken => Lexer::Broken,
+    }
+}
+
+#[total]
+fn lex(xs: &[u8]) -> Lexer
+    ensures { result ≡ model.lex xs.now }
+{
+    let mut st = Lexer::Gap(vec![]);
+    for &x in xs {
+        st = lex_step(st, x);
+    }
+    st
+}
+
+#[total]
+fn end_lex(st: Lexer) -> Option<Vec<Atom>>
+    ensures { result ≡ model.end_lex st }
+{
+    match st {
+        Lexer::Gap(ts) => Some(ts),
+        Lexer::Word(ws, buf) => Some(emit(ws, Atom::Bare(buf))),
+        Lexer::Quoted(_, _, _) => None,
+        Lexer::Broken => None,
+    }
+}
+
+#[total]
+pub(crate) fn tokens(xs: &[u8]) -> Option<Vec<Atom>>
+    ensures { result ≡ model.tokens xs.now }
+{
+    if valid_utf8(xs) {
+        end_lex(lex(xs))
+    } else {
+        None
+    }
+}

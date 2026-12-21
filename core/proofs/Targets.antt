@@ -1,0 +1,169 @@
+-- Lemmas for proving target::* and head::request_line against Grammar.TargetSyntax and Grammar.RequestLine.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.safereq_core.crate.proofs.Fields use slice-cons, slice-split
+from Rattle.safereq_core.specs.Code use HasSegment, slice
+from Rattle.safereq_core.specs.Grammar use
+  AllOf, Filled, Form, FormOk, Param, ParamOk, Params, QueryOk, SP, Segments, StartsIn, Target,
+  TargetSyntax, absolute, http11, is_slash_or_question, is_target_char, lowered, more_params,
+  origin, param_text, query_text, same, slashed
+from Rattle.safereq_core.specs.Helpers use query_prefix
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, not, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- General `AllOf` and `slice` lemmas.
+
+pub AllOf-append-left : (p : ℕ → Bool) (xs ys : List ℕ) → AllOf p (xs ++ ys) → AllOf p xs
+AllOf-append-left p [] ys _ = tt
+AllOf-append-left p (x ∷ xs) ys h = (h.0, AllOf-append-left p xs ys h.1)
+
+pub AllOf-append-right : (p : ℕ → Bool) (xs ys : List ℕ) → AllOf p (xs ++ ys) → AllOf p ys
+AllOf-append-right p [] ys h = h
+AllOf-append-right p (x ∷ xs) ys h = AllOf-append-right p xs ys h.1
+
+pub AllOf-subslice : (p : ℕ → Bool) (xs : List ℕ) (a b c d : ℕ)
+  → a ≤ b → b ≤ c → c ≤ d
+  → AllOf p (slice xs a d)
+  → AllOf p (slice xs b c)
+AllOf-subslice p xs a b c d hab hbc hcd hall =
+  let h1 : slice xs a d ≡ slice xs a b ++ slice xs b d = slice-split xs a b d hab omega in
+  let hbd : AllOf p (slice xs b d) =
+    AllOf-append-right p (slice xs a b) (slice xs b d) (subst (AllOf p) h1 hall) in
+  let h2 : slice xs b d ≡ slice xs b c ++ slice xs c d = slice-split xs b c d hbc hcd in
+  AllOf-append-left p (slice xs b c) (slice xs c d) (subst (AllOf p) h2 hbd)
+
+pub AllOf-both : (p q r : ℕ → Bool) (xs : List ℕ)
+  → ((x : ℕ) → p x ≡ true → q x ≡ true → r x ≡ true)
+  → AllOf p xs → AllOf q xs → AllOf r xs
+AllOf-both p q r [] _ _ _ = tt
+AllOf-both p q r (x ∷ xs) f hp hq = (f x hp.0 hq.0, AllOf-both p q r xs f hp.1 hq.1)
+
+pub AllOf-seg : (xs : List ℕ)
+  → AllOf (λ x. not (eqb x 47)) xs
+  → AllOf (λ x. not (eqb x 63)) xs
+  → AllOf (λ x. not (is_slash_or_question x)) xs
+AllOf-seg xs = AllOf-both (λ x. not (eqb x 47)) (λ x. not (eqb x 63)) (λ x. not (is_slash_or_question x)) xs (λ x h1 h2. grind only (h1, h2))
+
+pub slice-StartsIn : (p : ℕ → Bool) (xs : List ℕ) (s e x : ℕ)
+  → s < e → get_elem? xs s ≡ some x → p x ≡ true
+  → StartsIn p (slice xs s e)
+slice-StartsIn p xs s e x hlt hx hpx =
+  subst (StartsIn p) (sym (slice-cons xs s e x hlt hx)) hpx
+
+pub filled-of-same-lowered : (xs : List ℕ) (y : ℕ) (ys : List ℕ)
+  → same (lowered xs) (y ∷ ys) ≡ true → Filled xs
+filled-of-same-lowered [] y ys h = absurd (grind only h)
+filled-of-same-lowered (_ ∷ _) _ _ _ = tt
+
+-- Path segment lemmas.
+
+pub slashed-snoc : (xs : List (List ℕ)) (s : List ℕ)
+  → slashed (xs ++ [ s ]) ≡ slashed xs ++ (47 ∷ s)
+slashed-snoc [] s = ap (λ r. 47 ∷ r) (append-nil s)
+slashed-snoc (x ∷ xs) s =
+  ap (λ r. 47 ∷ (x ++ r)) (slashed-snoc xs s)
+  ∙ ap (λ r. 47 ∷ r) (sym (append_assoc x (slashed xs) (47 ∷ s)))
+
+pub Segments-snoc : (xs : List (List ℕ)) (s : List ℕ)
+  → Segments xs → AllOf (λ x. not (is_slash_or_question x)) s → Segments (xs ++ [ s ])
+Segments-snoc [] s _ hs = (hs, tt)
+Segments-snoc (x ∷ xs) s hxs hs = (hxs.0, Segments-snoc xs s hxs.1 hs)
+
+pub HasSegment-snoc : (xs : List (List ℕ)) (s : List ℕ) → HasSegment (xs ++ [ s ])
+HasSegment-snoc [] _ = tt
+HasSegment-snoc (_ ∷ _) _ = tt
+
+-- Query parameter lemmas.
+
+pub Params-snoc : (ps : List Param) (p : Param) → Params ps → ParamOk p → Params (ps ++ [ p ])
+Params-snoc [] p _ hp = (hp, tt)
+Params-snoc (q ∷ qs) p hps hp = (hps.0, Params-snoc qs p hps.1 hp)
+
+pub QueryOk-snoc : (ps : List Param) (p : Param) → Params ps → ParamOk p → QueryOk (some (ps ++ [ p ]))
+QueryOk-snoc [] p _ hp = (tt, (hp, tt))
+QueryOk-snoc (q ∷ qs) p hps hp = (tt, (hps.0, Params-snoc qs p hps.1 hp))
+
+pub more_params-snoc : (ps : List Param) (p : Param)
+  → more_params (ps ++ [ p ]) ≡ more_params ps ++ (38 ∷ param_text p)
+more_params-snoc [] p = ap (λ r. 38 ∷ r) (append-nil (param_text p))
+more_params-snoc (q ∷ qs) p =
+  ap (λ r. 38 ∷ (param_text q ++ r)) (more_params-snoc qs p)
+  ∙ ap (λ r. 38 ∷ r) (sym (append_assoc (param_text q) (more_params qs) (38 ∷ param_text p)))
+
+pub query_prefix-snoc : (ps : List Param) (p : Param)
+  → query_prefix ps ++ param_text p ≡ query_text (some (ps ++ [ p ]))
+query_prefix-snoc [] p = ap (λ r. 63 ∷ r) (sym (append-nil (param_text p)))
+query_prefix-snoc (q ∷ qs) p =
+  append_assoc (query_text (some (q ∷ qs))) [ 38 ] (param_text p)
+  ∙ ap (λ r. 63 ∷ r) (
+      append_assoc (param_text q) (more_params qs) (38 ∷ param_text p)
+      ∙ ap (λ r. param_text q ++ r) (sym (more_params-snoc qs p))
+    )
+
+pub query_prefix-append-38 : (ps : List Param) (p : Param)
+  → query_text (some (ps ++ [ p ])) ++ [ 38 ] ≡ query_prefix (ps ++ [ p ])
+query_prefix-append-38 [] p = refl
+query_prefix-append-38 (q ∷ qs) p = refl
+
+-- TargetSyntax constructors (bridging `HasSegment` to `TargetSyntax`'s `Filled'`).
+
+pub mk-TargetSyntax-origin : (compat : Bool) (segs : List (List ℕ)) (q : Option (List Param)) (text : List ℕ)
+  → (text ≡ slashed segs ++ query_text q)
+  → AllOf is_target_char text
+  → HasSegment segs
+  → Segments segs
+  → QueryOk q
+  → TargetSyntax compat (record { form = origin; segments = segs; query = q }) text
+mk-TargetSyntax-origin _ [] _ _ _ _ hhas _ _ = absurd hhas
+mk-TargetSyntax-origin _ (s ∷ ss) _ _ htext hall _ hsegs hq = (htext, hall, tt, tt, hsegs, hq)
+
+pub mk-TargetSyntax-absolute : (compat : Bool) (scheme auth : List ℕ) (segs : List (List ℕ)) (q : Option (List Param)) (text : List ℕ)
+  → (text ≡ (scheme ++ (58 ∷ 47 ∷ 47 ∷ auth)) ++ (slashed segs ++ query_text q))
+  → AllOf is_target_char text
+  → FormOk compat (absolute scheme auth)
+  → HasSegment segs
+  → Segments segs
+  → QueryOk q
+  → TargetSyntax compat (record { form = absolute scheme auth; segments = segs; query = q }) text
+mk-TargetSyntax-absolute _ _ _ [] _ _ _ _ _ hhas _ _ = absurd hhas
+mk-TargetSyntax-absolute _ _ _ (s ∷ ss) _ _ htext hall hform _ hsegs hq = (htext, hall, hform, tt, hsegs, hq)
+
+-- Slice splitting helpers for absolute target and request line.
+
+pub absolute-target-split : (xs : List ℕ) (t0 after a1 t1 : ℕ)
+  → t0 + 3 ≤ after → after ≤ a1 → a1 ≤ t1
+  → slice xs (after - 3) after ≡ 58 ∷ 47 ∷ 47 ∷ []
+  → slice xs t0 t1 ≡ (slice xs t0 (after - 3) ++ (58 ∷ 47 ∷ 47 ∷ slice xs after a1)) ++ slice xs a1 t1
+absolute-target-split xs t0 after a1 t1 hta haa1 ha1t hsep =
+  let h1 : slice xs t0 t1 ≡ slice xs t0 (after - 3) ++ slice xs (after - 3) t1 =
+    slice-split xs t0 (after - 3) t1 omega omega in
+  let h2 : slice xs (after - 3) t1 ≡ (58 ∷ 47 ∷ 47 ∷ []) ++ slice xs after t1 =
+    slice-split xs (after - 3) after t1 omega omega
+    ∙ ap (λ l. l ++ slice xs after t1) hsep in
+  let h3 : slice xs after t1 ≡ slice xs after a1 ++ slice xs a1 t1 =
+    slice-split xs after a1 t1 haa1 ha1t in
+  h1
+  ∙ ap (λ r. slice xs t0 (after - 3) ++ r) (h2 ∙ ap (λ r. 58 ∷ 47 ∷ 47 ∷ r) h3)
+  ∙ sym (append_assoc (slice xs t0 (after - 3)) (58 ∷ 47 ∷ 47 ∷ slice xs after a1) (slice xs a1 t1))
+
+pub request-line-split : (xs : List ℕ) (s i j e : ℕ)
+  → s ≤ i → i < j → j < e
+  → get_elem? xs i ≡ some SP
+  → get_elem? xs j ≡ some SP
+  → slice xs (j + 1) e ≡ http11
+  → slice xs s e ≡ slice xs s i ++ (SP ∷ (slice xs (i + 1) j ++ (SP ∷ http11)))
+request-line-split xs s i j e hsi hij hje hspi hspj hhttp =
+  slice-split xs s i e hsi omega
+  ∙ ap (λ r. slice xs s i ++ r) (
+      slice-cons xs i e SP omega hspi
+      ∙ ap (λ r. SP ∷ r) (
+          slice-split xs (i + 1) j e omega omega
+          ∙ ap (λ r. slice xs (i + 1) j ++ r) (
+              slice-cons xs j e SP hje hspj
+              ∙ ap (λ r. SP ∷ r) hhttp
+            )
+        )
+    )

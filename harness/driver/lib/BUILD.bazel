@@ -1,0 +1,46 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+rattle_library(
+    name = "driver",
+    deps = [
+        "//core:safereq_core",
+        "//harness/mutate:mutate",
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+    test_deps = [
+        "//adapters/sanitizer/lib:sanitizer",
+        "//harness/echo/lib:echo",
+    ],
+)
+
+rattle_test(
+    name = "driver_test",
+    size = "small",
+    crate = ":driver",
+)
+
+rattle_binary(
+    name = "sanitizer_e2e",
+    root = "e2e/main.rs",
+    srcs = ["e2e/main.rs"],
+    deps = [
+        ":driver",
+        "//adapters/sanitizer/lib:sanitizer",
+        "//core:safereq_core",
+        "//harness/echo/lib:echo",
+        "@rattle//library/std",
+    ],
+)
+
+sh_test(
+    name = "sanitizer_e2e_test",
+    size = "small",
+    srcs = ["e2e/run.sh"],
+    args = ["$(rootpath :sanitizer_e2e)"],
+    data = [
+        ":sanitizer_e2e",
+        "//corpus",
+    ],
+)

@@ -1,0 +1,8 @@
+id               = "HDR-012C"
+title            = "Header value containing obs-text preserved in compat mode"
+mode             = ["compat"]
+expect           = "accept"
+refs             = ["RFC 9110 §5.5", "SPEC §A5.1", "SPEC §A8"]
+tags             = ["headers", "obs-text", "compat"]
+source           = 'GET / HTTP/1.1\r\nHost: example.com\r\nX-Note: caf\xC3\xA9\r\n\r\n'
+canonical_source = 'GET / HTTP/1.1\r\nhost: example.com\r\nx-note: caf\xC3\xA9\r\n\r\n'

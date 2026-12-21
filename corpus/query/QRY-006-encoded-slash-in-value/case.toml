@@ -1,0 +1,9 @@
+id               = "QRY-006"
+title            = "Percent-encoded slash allowed and preserved in query value"
+mode             = ["strict", "compat"]
+expect           = "accept"
+refs             = ["RFC 3986 §3.4", "SPEC §A4.3", "SPEC §A4.5"]
+tags             = ["query", "encoding"]
+source           = 'GET /?next=%2Fadmin HTTP/1.1\r\nHost: example.com\r\n\r\n'
+canonical_source = 'GET /?next=%2Fadmin HTTP/1.1\r\nhost: example.com\r\n\r\n'
+view_query       = ['next=/admin']

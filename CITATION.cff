@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Exunique in research or a product, please cite it as below."
+title: "Exunique: a formally verified HTTP/1.1 request checker"
+authors:
+  - family-names: Quinney
+    given-names: David
+license: Apache-2.0
+repository-code: "https://github.com/quinneydavid/exunique"
+keywords:
+  - http
+  - request smuggling
+  - formal verification
+  - rattle
+  - parser
+abstract: >-
+  Exunique accepts an HTTP/1.1 request only if it has exactly one reading, and
+  forwards a canonical re-serialization of it. Its core is written in Rattle
+  with machine-checked proofs in AnTT: memory safety and termination, a unique
+  parse, canonical output, round-trip and framing exactness under any RFC 9112
+  reading.

@@ -1,0 +1,568 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.safereq_core.crate.given use
+  body-chunked-given,
+  body-extensions-given,
+  chars-eq_ignore_case-given,
+  chars-lowercase-given,
+  chars-utf8_error-given,
+  fields-among-given,
+  fields-check_fields-given,
+  fields-content_length-given,
+  fields-has_seen-given,
+  fields-split-given,
+  head-lex-given,
+  head-line_end-given,
+  head-request_line-given,
+  host-ends_in_number-given,
+  host-ipv4_is_strict-given,
+  host-ipv6_format-given,
+  host-ipv6_groups-given,
+  host-parse-given,
+  host-port_is_valid-given,
+  host-push_hex-given,
+  host-reg_name_is_valid-given,
+  profile-all_tchar-given,
+  profile-contains_slice-given,
+  profile-impl-Profile-new-given,
+  profile-words-given,
+  reason-impl-Reason-from_code-given,
+  target-decode-given,
+  target-has_param-given,
+  target-parse-given,
+  target-parse_path-given,
+  target-parse_query-given,
+  target-path_and_query-given,
+  target-scheme_end-given,
+  view-decimal_len-given,
+  view-push_decimal-given,
+  view-serialize-given
+from Rattle.core.specs.Traits.Iterator use values
+from Rattle.safereq_core.specs.Accepts use
+  CONNECT, TRACE, HostValue, LinesFit, ProfileOk, decode as decode_spec, escapes_ok, field_line_text, fields_ok, head_bytes,
+  host_name, host_values, kept as kept_fields, map_list, member, names_distinct, normalize,
+  params_ok, query_view, singletons_ok
+from Rattle.safereq_core.specs.Canonical use crlf, decimal, field_lines, target_part, version_and_host
+from Rattle.safereq_core.specs.Code use compat_of, line_text, line_texts, slice
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllLines, AllOf, Chunk, ExtOk, FieldLines, Filled, LineText, Param, Params, Segments,
+  chunks_data, dec_from, ext_wf, hex_from, is_alpha, is_digit, is_field_vchar, is_hexdig, is_target_char,
+  is_tchar, is_unreserved, is_ws, lowered, slashed
+from Rattle.safereq_core.specs.Helpers use FramingState, IPv4Prefix, IPv6ParseInv, all_segments_ok, chunks_prefix, crlf_lines, joined_params, lowered_names, lz, norm_params, query_prefix
+from Rattle.safereq_core.specs.Host use CanonicalHost, IPv6Text, Labels, coloned, dotted, hex_text, is_ldh_lower, zeros
+from Rattle.safereq_core.specs.Target use
+  Distinct, Item, ItemsOk, ParamsOk, SegmentsOk, cont, is_literal_normal, items_text, items_value,
+  names, no_double, utf8_ok
+from Rattle.safereq_core.types use target-Part
+from RattleGenerated.Prelude use Bool, List, None, Some, [], drop, eqb, false, leb, length, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use map, reverse
+
+-- UTF-8 validation: the outer loop walks sequences, the inner one checks continuation octets.
+abbrev pub chars-utf8_error {𝓁} : chars-utf8_error-given {𝓁, _}
+chars-utf8_error = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now)
+                × (utf8_ok (take now.i now.bytes.now) ≡ true);
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-k = λ now. (2 ≤ now.len) × (now.k ≤ now.len) × (now.i + now.len ≤ length now.bytes.now)
+                × (2 ≤ now.k)
+                × ((j : ℕ) → 2 ≤ j → j < now.k → (b : ℕ) → get_elem? now.bytes.now (now.i + j) ≡ Some b → cont b ≡ true);
+  loop-k-measure = λ now. now.len - now.k;
+}
+
+-- Case-insensitive comparison: the lengths were checked equal before the loop.
+abbrev pub chars-eq_ignore_case {𝓁} : chars-eq_ignore_case-given {𝓁, _}
+chars-eq_ignore_case = record {
+  loop-i = λ now. (length now.a.now ≡ length now.b.now)
+                × (now.i ≤ length now.a.now)
+                × (lowered (take now.i now.a.now) ≡ lowered (take now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+-- ASCII lowercase over a byte slice.
+abbrev pub chars-lowercase {𝓁} : chars-lowercase-given {𝓁, _}
+chars-lowercase = record {
+  loop-b = λ now. now.out ++ lowered now.b-iterator ≡ lowered now.bytes.now;
+}
+
+-- Reason::from_code: linear scan over the 55-element Reason::ALL table.
+abbrev pub reason-impl-Reason-from_code {𝓁} : reason-impl-Reason-from_code-given {𝓁, _}
+reason-impl-Reason-from_code = record {
+  loop-i = λ now. now.i ≤ 55;
+  loop-i-measure = λ now. 55 - now.i;
+}
+
+-- view::serialize: accumulates canonical output; `name-iterator` holds the remaining fields.
+abbrev pub view-serialize {𝓁} : view-serialize-given {𝓁, _}
+view-serialize = record {
+  loop-name = λ now.
+    now.out ++ field_lines now.name-iterator
+    ≡ now.view.now.method ++ (32 ∷ (target_part now.view.now.path_raw now.view.now.query_raw
+      ++ (version_and_host ++ (now.view.now.host ++ (crlf ++ field_lines now.view.now.fields)))));
+}
+
+-- view::decimal_len: u64 has at most 20 decimal digits (2^64 < 10^20).
+abbrev pub view-decimal_len {𝓁} : view-decimal_len-given {𝓁, _}
+view-decimal_len = record {
+  loop-n = λ now.
+    (now.count ≤ 20)
+    × (now.count + length (decimal now.n) ≡ 1 + length (decimal now.args.n));
+  loop-n-measure = λ now. now.n;
+}
+
+-- view::push_decimal: u64 has at most 20 decimal digits (2^64 < 10^20).
+abbrev pub view-push_decimal {𝓁} : view-push_decimal-given {𝓁, _}
+view-push_decimal = record {
+  loop-n = λ now.
+    (now.count < 20)
+    × (now.n * 10 ^ now.count < 10 ^ 20)
+    × (decimal now.n ++ reverse (take now.count now.digits) ≡ decimal now.args.n);
+  loop-n-measure = λ now. 20 - now.count;
+  loop-count = λ now.
+    (now.count ≤ 20)
+    × (now.out.old ++ reverse (take now.count now.digits) ≡ now.args.out.old ++ decimal now.args.n);
+  loop-count-measure = λ now. now.count;
+}
+
+-- host::parse
+abbrev pub host-parse {𝓁} : host-parse-given {𝓁, _}
+host-parse = record {
+  loop-at = λ now. now.at ≤ length now.v.now;
+  loop-at-measure = λ now. length now.v - now.at;
+  loop-close = λ now. (1 ≤ now.close) × (now.close ≤ length now.v.now)
+                    × AllOf (λ x. not (eqb x 93)) (slice now.v.now 1 now.close);
+  loop-close-measure = λ now. length now.v - now.close;
+  loop-colon = λ now. (now.colon ≤ length now.v.now)
+                    × AllOf (λ x. not (eqb x 58)) (take now.colon now.v.now);
+  loop-colon-measure = λ now. length now.v - now.colon;
+  loop-b = λ now. now.lowered ++ lowered now.b-iterator ≡ lowered now.name.now;
+}
+
+-- host::port_is_valid: at most 5 decimal digits.
+abbrev pub host-port_is_valid {𝓁} : host-port_is_valid-given {𝓁, _}
+host-port_is_valid = record {
+  loop-i = λ now. (now.i ≤ length now.p.now)
+                × (now.n < 10 ^ now.i)
+                × elim (eqb now.i 0) [
+                    true ↦ now.n ≡ 0
+                  | false ↦ (decimal now.n ≡ take now.i now.p.now) × (1 ≤ now.n)
+                  ];
+  loop-i-measure = λ now. length now.p - now.i;
+}
+
+-- host::ends_in_number
+abbrev pub host-ends_in_number {𝓁} : host-ends_in_number-given {𝓁, _}
+host-ends_in_number = record {
+  loop-i = λ now. (now.start ≤ now.i)
+                × (now.i ≤ length now.name.now)
+                × AllOf (λ x. not (eqb x 46)) (slice now.name.now now.start now.i)
+                × (0 < now.start → get_elem? now.name.now (now.start - 1) ≡ Some 46);
+  loop-i-measure = λ now. length now.name - now.i;
+  loop-k = λ now. (now.k ≤ length now.last.now) × (now.all_digits ≡ true)
+                × AllOf is_digit (take now.k now.last.now);
+  loop-k-measure = λ now. length now.last - now.k;
+  loop-h = λ now. (2 ≤ now.h) × (now.h ≤ length now.last.now)
+                × AllOf is_hexdig (slice now.last.now 2 now.h);
+  loop-h-measure = λ now. length now.last - now.h;
+}
+
+-- host::ipv4_is_strict
+abbrev pub host-ipv4_is_strict {𝓁} : host-ipv4_is_strict-given {𝓁, _}
+host-ipv4_is_strict = record {
+  loop-i = λ now. (now.start ≤ now.i)
+                × (now.i ≤ length now.name.now)
+                × (now.parts ≤ 4)
+                × IPv4Prefix now.parts (take now.start now.name.now)
+                × AllOf (λ x. not (eqb x 46)) (slice now.name.now now.start now.i)
+                × (now.parts ≡ 4 → (a b c d : ℕ) × (take now.start now.name.now ≡ decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ (decimal d ++ [ 46 ]))))))));
+  loop-i-measure = λ now. length now.name - now.i;
+  loop-k = λ now. (now.k ≤ length now.part.now)
+                × (now.n < 10 ^ now.k)
+                × elim (eqb now.k 0) [
+                    true ↦ now.n ≡ 0
+                  | false ↦ (decimal now.n ≡ take now.k now.part.now) × (now.k < length now.part.now → 1 ≤ now.n)
+                  ];
+  loop-k-measure = λ now. length now.part - now.k;
+}
+
+-- host::reg_name_is_valid
+abbrev pub host-reg_name_is_valid {𝓁} : host-reg_name_is_valid-given {𝓁, _}
+host-reg_name_is_valid = record {
+  loop-i = λ now. (now.start ≤ now.i)
+                × (now.i ≤ length now.name.now)
+                × elim (eqb now.start 0) [
+                    true ↦ ⊤
+                  | false ↦ (ls : List (List ℕ)) × Labels ls × (lowered (take now.start now.name.now) ≡ dotted ls ++ [ 46 ])
+                  ]
+                × AllOf (λ x. not (eqb x 46)) (slice now.name.now now.start now.i);
+  loop-i-measure = λ now. length now.name - now.i;
+  loop-k = λ now. (now.k ≤ length now.label.now)
+                × AllOf is_ldh_lower (lowered (take now.k now.label.now));
+  loop-k-measure = λ now. length now.label - now.k;
+}
+
+-- host::ipv6_groups
+abbrev pub host-ipv6_groups {𝓁} : host-ipv6_groups-given {𝓁, _}
+host-ipv6_groups = record {
+  outer = λ now. (now.i ≤ length now.text.now) × (now.n ≤ 8) × elim now.double [ None ↦ ⊤ | Some at ↦ at ≤ now.n ]
+               × ((h : IPv6Text now.text.now) → IPv6ParseInv now.text.now now.groups now.double now.n now.i h.0);
+  outer-measure = λ now. length now.text - now.i;
+  hex = λ now. (now.start ≤ now.i) × (now.i ≤ length now.text.now) × (now.i - now.start ≤ 4)
+             × (now.value < 16 ^ (now.i - now.start))
+             × AllOf is_hexdig (slice now.text.now now.start now.i)
+             × (now.value ≡ hex_from 0 (slice now.text.now now.start now.i));
+  hex-measure = λ now. length now.text - now.i;
+  loop-k = λ now. (now.k ≤ now.at)
+                × (take now.k now.out ≡ take now.k now.groups)
+                × (drop now.k now.out ≡ zeros (8 - now.k));
+  loop-k-measure = λ now. now.at - now.k;
+  loop-t = λ now. (now.t ≤ now.tail)
+                × (take now.at now.out ≡ take now.at now.groups)
+                × (slice now.out now.at (8 - now.tail) ≡ zeros (8 - now.n))
+                × (slice now.out (8 - now.tail) (8 - now.tail + now.t) ≡ slice now.groups now.at (now.at + now.t));
+  loop-t-measure = λ now. now.tail - now.t;
+}
+
+-- host::ipv6_format
+abbrev pub host-ipv6_format {𝓁} : host-ipv6_format-given {𝓁, _}
+host-ipv6_format = record {
+  loop-i = λ now.
+    (now.i ≤ 8)
+    × (now.best_start + now.best_len ≤ 8)
+    × (now.best_len ≡ lz (take now.i now.groups.now))
+    × (0 < now.i → now.i < 8 → get_elem? now.groups.now (now.i - 1) ≡ Some 0 → get_elem? now.groups.now now.i ≡ Some 0 → ⊥)
+    × (1 ≤ now.best_len →
+        (now.best_start + now.best_len ≤ now.i)
+        × (slice now.groups.now now.best_start (now.best_start + now.best_len) ≡ zeros now.best_len)
+        × (lz (take now.best_start now.groups.now) < now.best_len)
+        × (lz (slice now.groups.now (now.best_start + now.best_len) now.i) ≤ now.best_len)
+        × (0 < now.best_start → get_elem? now.groups.now (now.best_start - 1) ≡ Some 0 → ⊥)
+        × (now.best_start + now.best_len < 8 → get_elem? now.groups.now (now.best_start + now.best_len) ≡ Some 0 → ⊥));
+  loop-i-measure = λ now. 8 - now.i;
+  loop-j = λ now.
+    (now.i < now.j)
+    × (now.j ≤ 8)
+    × (slice now.groups.now now.i now.j ≡ zeros (now.j - now.i));
+  loop-j-measure = λ now. 8 - now.j;
+  loop-k = λ now.
+    (now.k ≤ 8)
+    × elim (leb now.k now.best_start) [
+        true ↦ now.out ≡ coloned (take now.k now.groups.now)
+      | false ↦ (now.best_start + now.best_len ≤ now.k)
+              × (now.out ≡ coloned (take now.best_start now.groups.now)
+                           ++ (58 ∷ (58 ∷ coloned (slice now.groups.now (now.best_start + now.best_len) now.k))))
+      ];
+  loop-k-measure = λ now. 8 - now.k;
+}
+
+-- host::push_hex
+abbrev pub host-push_hex {𝓁} : host-push_hex-given {𝓁, _}
+host-push_hex = record {
+  loop-shift = λ now.
+    (now.shift ≤ 12) × (now.shift % 4 ≡ 0)
+    × elim now.started [
+        false ↦ (now.v / 2 ^ (now.shift + 4) ≡ 0) × (now.out.old ≡ now.args.out.old)
+      | true ↦ (0 < now.v / 2 ^ (now.shift + 4)) × (now.out.old ≡ now.args.out.old ++ hex_text (now.v / 2 ^ (now.shift + 4)))
+      ];
+  loop-shift-measure = λ now. now.shift;
+}
+
+-- profile::words
+abbrev pub profile-words {𝓁} : profile-words-given {𝓁, _}
+profile-words = record {
+  loop-i = λ now. (now.i ≤ length now.list.now)
+                × (now.out ≡ values (take now.i now.list.now));
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+-- profile::all_tchar
+abbrev pub profile-all_tchar {𝓁} : profile-all_tchar-given {𝓁, _}
+profile-all_tchar = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+-- profile::contains_slice
+abbrev pub profile-contains_slice {𝓁} : profile-contains_slice-given {𝓁, _}
+profile-contains_slice = record {
+  loop-i = λ now. (now.i ≤ length now.list.now)
+                × (member now.needle.now (take now.i now.list.now) ≡ false);
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+-- profile::Profile::new
+abbrev pub profile-impl-Profile-new {𝓁} : profile-impl-Profile-new-given {𝓁, _}
+profile-impl-Profile-new = record {
+  loop-mi = λ now. (now.mi ≤ length now.config.allowed_methods)
+                 × (member CONNECT (take now.mi now.config.allowed_methods) ≡ false)
+                 × (member TRACE (take now.mi now.config.allowed_methods) ≡ false);
+  loop-mi-measure = λ now. length now.config.allowed_methods - now.mi;
+  loop-hi = λ now. now.hi ≤ length now.config.allowed_hosts;
+  loop-hi-measure = λ now. length now.config.allowed_hosts - now.hi;
+  loop-fi = λ now. now.fi ≤ length now.config.singleton_fields;
+  loop-fi-measure = λ now. length now.config.singleton_fields - now.fi;
+  loop-ri = λ now. (now.ri ≤ 3) × (0 < now.ri → member host_name now.singles ≡ true);
+  loop-ri-measure = λ now. 3 - now.ri;
+  loop-ni = λ now. now.ni ≤ 7;
+  loop-ni-measure = λ now. 7 - now.ni;
+}
+
+-- target::parse
+abbrev pub target-parse {𝓁} : target-parse-given {𝓁, _}
+target-parse = record {
+  loop-k = λ now. (now.t0 ≤ now.k) × (now.k ≤ now.t1)
+                × AllOf is_target_char (slice now.input.now now.t0 now.k);
+  loop-k-measure = λ now. now.t1 - now.k;
+  loop-a1 = λ now. (now.a0 ≤ now.a1) × (now.a1 ≤ now.t1)
+                 × AllOf (λ x. not (eqb x 47)) (slice now.input.now now.a0 now.a1)
+                 × AllOf (λ x. not (eqb x 63)) (slice now.input.now now.a0 now.a1);
+  loop-a1-measure = λ now. now.t1 - now.a1;
+}
+
+-- target::scheme_end
+abbrev pub target-scheme_end {𝓁} : target-scheme_end-given {𝓁, _}
+target-scheme_end = record {
+  loop-i = λ now. (now.t0 < now.i) × (now.i ≤ now.t1)
+                × AllOf (λ x. is_alpha x || is_digit x || eqb x 43 || eqb x 45 || eqb x 46) (slice now.input.now now.t0 now.i);
+  loop-i-measure = λ now. now.t1 - now.i;
+}
+
+-- target::path_and_query
+abbrev pub target-path_and_query {𝓁} : target-path_and_query-given {𝓁, _}
+target-path_and_query = record {
+  loop-path_end = λ now. (now.p0 < now.path_end) × (now.path_end ≤ now.t1)
+                       × AllOf (λ x. not (eqb x 63)) (slice now.input.now now.p0 now.path_end);
+  loop-path_end-measure = λ now. now.t1 - now.path_end;
+}
+
+-- target::decode
+abbrev pub target-decode {𝓁} : target-decode-given {𝓁, _}
+target-decode = record {
+  loop-k = λ now. (now.s ≤ now.k) × (now.k ≤ now.e) × (length now.d.origins ≡ length now.d.decoded)
+                × (now.d.canonical ≡ normalize (slice now.input.now now.s now.k))
+                × (now.d.decoded ≡ decode_spec (slice now.input.now now.s now.k))
+                × (escapes_ok (elim now.part [ target-Part.Path ↦ true | target-Part.QueryValue ↦ false ])
+                     (slice now.input.now now.s now.k) ≡ true)
+                × ((compat_of now.profile.now ≡ true) ⊎ (no_double now.d.decoded ≡ true));
+  loop-k-measure = λ now. now.e - now.k;
+}
+
+-- target::parse_path
+abbrev pub target-parse_path {𝓁} : target-parse_path-given {𝓁, _}
+target-parse_path = record {
+  seg = λ now. (now.p0 + now.count < now.seg_start)
+             × (now.seg_start ≤ now.path_end)
+             × (get_elem? now.input.now (now.seg_start - 1) ≡ Some 47)
+             × ((segs : List (List ℕ)) × Segments segs × (slice now.input.now now.p0 (now.seg_start - 1) ≡ slashed segs)
+                × (length segs ≡ now.count)
+                × (all_segments_ok (compat_of now.profile.now) segs ≡ true)
+                × (now.segments ≡ map_list decode_spec segs)
+                × (now.raw ≡ slashed (map_list normalize segs)))
+             × ((csegs : List (List ℕ)) × (length csegs ≡ now.count) × SegmentsOk (compat_of now.profile.now) csegs × (now.raw ≡ slashed csegs));
+  seg-measure = λ now. now.path_end - now.seg_start;
+  loop-seg_end = λ now. (now.seg_start ≤ now.seg_end) × (now.seg_end ≤ now.path_end)
+                      × AllOf (λ x. not (eqb x 47)) (slice now.input.now now.seg_start now.seg_end);
+  loop-seg_end-measure = λ now. now.path_end - now.seg_end;
+}
+
+-- target::has_param
+abbrev pub target-has_param {𝓁} : target-has_param-given {𝓁, _}
+target-has_param = record {
+  loop-i = λ now. (now.i ≤ length now.params.now)
+                × ((j : ℕ) → j < now.i → (p : Param) → get_elem? now.params.now j ≡ Some p → p.0 ≢ now.name.now);
+  loop-i-measure = λ now. length now.params - now.i;
+}
+
+-- target::parse_query
+abbrev pub target-parse_query {𝓁} : target-parse_query-given {𝓁, _}
+target-parse_query = record {
+  param = λ now. (now.q0 ≤ now.k) × (now.k ≤ now.q1)
+               × ((ps : List Param) × Params ps × (slice now.input.now now.q now.k ≡ query_prefix ps)
+                  × (params_ok (compat_of now.profile.now) ps ≡ true)
+                  × ((compat_of now.profile.now ≡ true) ⊎ (names_distinct ps ≡ true))
+                  × (now.params ≡ query_view (Some ps))
+                  × (now.raw ≡ joined_params (norm_params ps)))
+               × ((cps : List Param) × (names now.params ≡ names cps) × ParamsOk (compat_of now.profile.now) cps
+                  × ((compat_of now.profile.now ≡ true) ⊎ Distinct (names cps))
+                  × (now.raw ≡ joined_params cps));
+  param-measure = λ now. now.q1 - now.k;
+  loop-p_end = λ now. (now.k ≤ now.p_end) × (now.p_end ≤ now.q1)
+                    × AllOf (λ x. not (eqb x 38)) (slice now.input.now now.k now.p_end);
+  loop-p_end-measure = λ now. now.q1 - now.p_end;
+  loop-name_end = λ now. (now.k ≤ now.name_end) × (now.name_end ≤ now.p_end)
+                       × AllOf (λ x. not (eqb x 38 || eqb x 61)) (slice now.input.now now.k now.name_end)
+                       × AllOf is_unreserved (slice now.input.now now.k now.name_end);
+  loop-name_end-measure = λ now. now.p_end - now.name_end;
+}
+
+-- head::lex
+abbrev pub head-lex {𝓁} : head-lex-given {𝓁, _}
+head-lex = record {
+  lines = λ now. (now.pos ≤ length now.input.now)
+               × (now.header_bytes ≤ now.pos)
+               × (now.request_line.start ≤ now.request_line.end)
+               × (now.request_line.end ≤ length now.input.now)
+               × ((idx : ℕ) → elim (get_elem? now.fields idx) [ None ↦ ⊤ | Some l ↦ (l.start < l.end) × (l.end ≤ length now.input.now) ])
+               × elim now.first [
+                   true ↦ (now.pos ≡ 0) × (now.fields ≡ []) × (now.header_bytes ≡ 0)
+                 | false ↦ LineText (line_text now.input.now now.request_line)
+                         × AllLines (line_texts now.input.now now.fields)
+                         × (take now.pos now.input.now ≡ crlf_lines (line_text now.input.now now.request_line ∷ line_texts now.input.now now.fields))
+                         × LinesFit now.limits.now (line_text now.input.now now.request_line) (line_texts now.input.now now.fields)
+                         × (now.header_bytes ≡ head_bytes (line_texts now.input.now now.fields))
+                 ];
+  lines-measure = λ now. length now.input - now.pos;
+}
+
+-- head::line_end
+abbrev pub head-line_end {𝓁} : head-line_end-given {𝓁, _}
+head-line_end = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.input.now)
+                × AllOf (λ x. not (eqb x 13 || eqb x 10)) (slice now.input.now now.start now.i)
+                × (now.i - now.start ≤ now.max);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+-- head::request_line
+abbrev pub head-request_line {𝓁} : head-request_line-given {𝓁, _}
+head-request_line = record {
+  loop-i = λ now. (now.s ≤ now.i) × (now.i ≤ now.e)
+                × AllOf is_tchar (slice now.input.now now.s now.i);
+  loop-i-measure = λ now. now.e - now.i;
+  loop-j = λ now. (now.t0 ≤ now.j) × (now.j ≤ now.e)
+                × AllOf (λ x. not (eqb x 32)) (slice now.input.now now.t0 now.j);
+  loop-j-measure = λ now. now.e - now.j;
+  loop-k = λ now. (now.v0 ≤ now.k) × (now.k ≤ now.e);
+  loop-k-measure = λ now. now.e - now.k;
+}
+
+-- body::chunked
+abbrev pub body-chunked {𝓁} : body-chunked-given {𝓁, _}
+body-chunked = record {
+  chunk = λ now. (now.pos ≤ length now.input.now)
+               × (now.chunks ≤ now.pos)
+               × (now.total ≤ now.limits.now.max_body)
+               × (now.start ≤ now.pos)
+               × ((cs : List Chunk)
+                  × AllChunks (compat_of now.profile.now) cs
+                  × (slice now.input.now now.start now.pos ≡ chunks_prefix cs)
+                  × (now.body ≡ chunks_data cs)
+                  × (length cs ≡ now.chunks)
+                  × (now.chunks ≤ now.limits.now.max_chunk_count)
+                  × (length now.body ≡ now.total));
+  chunk-measure = λ now. length now.input - now.pos;
+  hex = λ now. (now.ds ≤ now.pos)
+             × (now.pos ≤ length now.input.now)
+             × (now.pos - now.ds ≤ 16)
+             × AllOf is_hexdig (slice now.input.now now.ds now.pos);
+  hex-measure = λ now. length now.input - now.pos;
+  loop-k = λ now. (now.ds ≤ now.k)
+                × (now.k ≤ now.pos)
+                × (now.size < 16 ^ (now.k - now.ds))
+                × (now.size ≡ hex_from 0 (slice now.input.now now.ds now.k));
+  loop-k-measure = λ now. now.pos - now.k;
+}
+
+-- body::extensions
+abbrev pub body-extensions {𝓁} : body-extensions-given {𝓁, _}
+body-extensions = record {
+  ext = λ now. (now.args.pos ≤ now.pos)
+             × (now.pos ≤ length now.input.now)
+             × ExtOk true (slice now.input.now now.args.pos now.pos)
+             × ((more : List ℕ) → (now.pos ≡ length now.input.now → more ≡ [])
+                → (ext : List ℕ) → (rest : List ℕ)
+                → drop now.args.pos (now.input.now ++ more) ≡ ext ++ (13 ∷ rest)
+                → ExtOk true ext
+                → (tail : List ℕ) × (ext ≡ slice now.input.now now.args.pos now.pos ++ tail) × (ext_wf tail ≡ true));
+  ext-measure = λ now. length now.input - now.pos;
+  name = λ now. (now.name ≤ now.pos)
+              × (now.pos ≤ length now.input.now)
+              × AllOf is_tchar (slice now.input.now now.name now.pos);
+  name-measure = λ now. length now.input - now.pos;
+  val = λ now. (now.value ≤ now.pos)
+             × (now.pos ≤ length now.input.now)
+             × AllOf is_tchar (slice now.input.now now.value now.pos);
+  val-measure = λ now. length now.input - now.pos;
+}
+
+-- fields::among
+abbrev pub fields-among {𝓁} : fields-among-given {𝓁, _}
+fields-among = record {
+  loop-i = λ now. (now.i ≤ length now.list.now)
+                × (member now.name.now (values (take now.i now.list.now)) ≡ false);
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+-- fields::has_seen
+abbrev pub fields-has_seen {𝓁} : fields-has_seen-given {𝓁, _}
+fields-has_seen = record {
+  loop-i = λ now. (now.i ≤ length now.seen.now)
+                × (member now.name.now (take now.i now.seen.now) ≡ false);
+  loop-i-measure = λ now. length now.seen - now.i;
+}
+
+-- fields::check_fields
+abbrev pub fields-check_fields {𝓁} : fields-check_fields-given {𝓁, _}
+fields-check_fields = record {
+  loop-li = λ now. (now.li ≤ length now.lines.now.fields)
+                 × ((fs : List (List ℕ × List ℕ))
+                    × FieldLines (compat_of now.profile.now) (line_texts now.input.now (take now.li now.lines.now.fields)) fs
+                    × FramingState now.length now.chunked fs
+                    × (now.seen ≡ lowered_names fs)
+                    × elim now.length [ None ↦ ⊤ | Some n ↦ n ≤ now.profile.now.limits.max_body ]
+                    × elim now.host [
+                        None ↦ host_values fs ≡ []
+                      | Some h ↦ CanonicalHost h
+                               × (ProfileOk now.profile.now
+                                  → (hv : List ℕ) × (name : List ℕ) × (host_values fs ≡ hv ∷ []) × HostValue hv name h
+                                    × ((now.profile.now.allowed_hosts ≡ []) ⊎ (member name now.profile.now.allowed_hosts ≡ true)))
+                      ]
+                    × (singletons_ok now.profile.now.singleton_fields fs ≡ true)
+                    × (fields_ok now.profile.now.client_forwarding fs ≡ true)
+                    × (now.kept ≡ kept_fields now.profile.now.client_forwarding fs)
+                    × (now.canonical_bytes ≤ now.profile.now.limits.max_header_bytes)
+                    × elim now.host [
+                        None ↦ ⊤
+                      | Some h ↦ length (field_line_text (host_name, h)) ≤ now.profile.now.limits.max_field_line
+                      ]
+                    × ((idx : ℕ) → elim (get_elem? now.kept idx) [
+                        None ↦ ⊤
+                      | Some p ↦ length (field_line_text p) ≤ now.profile.now.limits.max_field_line
+                      ])
+                    × (ProfileOk now.profile.now
+                       → now.canonical_bytes ≡ head_bytes (elim now.host [ None ↦ [] | Some h ↦ [ field_line_text (host_name, h) ] ] ++ map field_line_text now.kept)));
+  loop-li-measure = λ now. length now.lines.fields - now.li;
+}
+
+-- fields::split
+abbrev pub fields-split {𝓁} : fields-split-given {𝓁, _}
+fields-split = record {
+  loop-colon = λ now. (now.s ≤ now.colon) × (now.colon ≤ now.e)
+                    × AllOf (λ x. not (eqb x 58)) (slice now.input.now now.s now.colon);
+  loop-colon-measure = λ now. now.e - now.colon;
+  loop-k = λ now. (now.s ≤ now.k) × (now.k ≤ now.colon)
+                × AllOf is_tchar (slice now.input.now now.s now.k);
+  loop-k-measure = λ now. now.colon - now.k;
+  loop-j = λ now. (now.k ≤ now.j) × (now.j ≤ now.colon);
+  loop-j-measure = λ now. now.colon - now.j;
+  loop-vs = λ now. (now.colon < now.vs) × (now.vs ≤ now.e)
+                 × AllOf is_ws (slice now.input.now (now.colon + 1) now.vs);
+  loop-vs-measure = λ now. now.e - now.vs;
+  loop-ve = λ now. (now.vs ≤ now.ve) × (now.ve ≤ now.e)
+                 × AllOf is_ws (slice now.input.now now.ve now.e);
+  loop-ve-measure = λ now. now.ve - now.vs;
+  loop-i = λ now. (now.vs ≤ now.i) × (now.i ≤ now.ve)
+                × AllOf (λ x. is_field_vchar (compat_of now.profile.now) x || is_ws x) (slice now.input.now now.vs now.i);
+  loop-i-measure = λ now. now.ve - now.i;
+}
+
+-- fields::content_length
+abbrev pub fields-content_length {𝓁} : fields-content_length-given {𝓁, _}
+fields-content_length = record {
+  loop-i = λ now. (now.i ≤ length now.v.now)
+                × (now.n < 10 ^ now.i)
+                × AllOf is_digit (take now.i now.v.now)
+                × (now.n ≡ dec_from 0 (take now.i now.v.now));
+  loop-i-measure = λ now. length now.v - now.i;
+}

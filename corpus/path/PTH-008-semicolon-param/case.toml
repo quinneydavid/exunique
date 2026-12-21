@@ -1,0 +1,8 @@
+id     = "PTH-008"
+title  = "Semicolon path parameter rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_target_char"
+refs   = ["RFC 3986 §3.3", "SPEC §A4.2"]
+tags   = ["path", "bypass", "path-params"]
+source = 'GET /admin;/users HTTP/1.1\r\nHost: example.com\r\n\r\n'

@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "echo",
+    deps = [
+        "//tools/support:safereq_support",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "echo_test",
+    size = "small",
+    crate = ":echo",
+)

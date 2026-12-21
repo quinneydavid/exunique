@@ -1,0 +1,73 @@
+# Differential harness stack (SPEC.md §C3).
+# All published ports are bound strictly to 127.0.0.1.
+
+services:
+  echo:
+    build:
+      context: .
+      dockerfile: images/echo.Dockerfile
+    ports:
+      # Echo control port (GET /log, POST /reset); data port 8080 stays internal.
+      - "127.0.0.1:18100:8081"
+
+  nginx:
+    # nginx 1.30.9
+    image: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    depends_on:
+      - echo
+    volumes:
+      - ./gateways/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:18101:8080"
+
+  envoy:
+    # Envoy 1.36.13
+    image: envoyproxy/envoy@sha256:bf82460da76ebdbcec9671ea3d4751d442edcc0632488e9087a1df9dfe0c324e
+    depends_on:
+      - echo
+    volumes:
+      - ./gateways/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:18102:8080"
+
+  haproxy:
+    # HAProxy 3.4.10
+    image: haproxy@sha256:28dd555744ce8ad72c12c01227aaa6cbeaae2f8704dc07160ec57d0338de6164
+    depends_on:
+      - echo
+    volumes:
+      - ./gateways/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1:18103:8080"
+
+  traefik:
+    # Traefik 3.8.3
+    image: traefik@sha256:1701c98c915dcfb1e7b38d2aac9b0ac9e0383c7f6fbc5a41bea5a8b5bef183ec
+    depends_on:
+      - echo
+    volumes:
+      - ./gateways/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./gateways/traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
+    ports:
+      - "127.0.0.1:18104:8080"
+
+  caddy:
+    # Caddy 2.11.9
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      - echo
+    volumes:
+      - ./gateways/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:18105:8080"
+
+  sanitizer:
+    # SafeReq sanitizer hop (local build)
+    build:
+      context: .
+      dockerfile: images/sanitizer.Dockerfile
+    depends_on:
+      - echo
+    restart: on-failure
+    ports:
+      - "127.0.0.1:18106:8080"

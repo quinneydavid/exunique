@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Its allocator and proofs are adapted from Rattle's tests/programs/noting; modified for Exunique's
+// allocation-bound test.
+//! `allocbound`: T7 (SPEC.md §B4) as a test, since Rattle's `Vec` contracts say nothing of the bytes a call
+//! requests, so no proof can sum them (README.md, "Proof status"). A global allocator notes every byte requested
+//! or given back (so it over-counts, which only makes the check stricter); `driver/` runs `check()` on inputs
+//! built to make it allocate, and fails if any run notes more than `K * min(|input|, limits_total) + C`, with
+//! `limits_total = max_request_line + max_header_bytes + max_body`.
+//!
+//! The allocator is Rattle's `tests/programs/noting` with a running total, so its proofs (proofs/) are that
+//! program's.
+
+
+
+#![total]
+
+use access::thread_local;
+use bump::PerThread;
+use core::alloc::{AllocError, Allocator};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[global_allocator]
+static HEAP: Noting = Noting(PerThread, AtomicUsize::new(0));
+
+/// It notes the bytes of each request, counts all requests, and takes nothing back.
+struct Noting(PerThread, AtomicUsize);
+
+impl Noting {
+    fn inner(&self) -> &PerThread {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        &self.0
+    }
+}
+
+unsafe impl Allocator for Noting {
+    ghost heap = { λ _. specs.the_heap };
+    ghost Extra = { specs.Extra };
+
+    fn allocate(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        note(size);
+        self.inner().allocate(size, align)
+    }
+
+    unsafe fn deallocate(&self, _block: *mut u8, size: usize, _align: usize) {
+        note(size);
+    }
+
+    fn allocate_zeroed(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        note(size);
+        self.inner().allocate_zeroed(size, align)
+    }
+}
+
+thread_local! {
+    static TOTAL: usize = 0;
+}
+
+fn note(size: usize) {
+    let total = TOTAL.replace(0);
+    TOTAL.replace(total.wrapping_add(size));
+}
+
+/// The bytes noted so far on this thread.
+fn noted() -> usize {
+    let total = TOTAL.replace(0);
+    TOTAL.replace(total);
+    total
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    allocbound_driver::run(noted)
+}

@@ -1,0 +1,8 @@
+id     = "HDR-006"
+title  = "Host IPv6 literal with uppercase hex rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_host"
+refs   = ["RFC 5952 §4.3", "SPEC §A5.3"]
+tags   = ["headers", "host", "ipv6"]
+source = 'GET / HTTP/1.1\r\nHost: [2001:DB8::1]\r\n\r\n'

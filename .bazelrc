@@ -1,0 +1,8 @@
+# Settings Rattle's own workspace uses, so its rules behave the same from here.
+build --incompatible_strict_action_env
+build --sandbox_default_allow_network=false
+test --test_output=errors
+
+# Rattle's own options (e.g. jobs, memory) for this machine; not committed.
+try-import %workspace%/third_party/rattle/rattle/user.bazelrc
+try-import %workspace%/user.bazelrc

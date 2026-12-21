@@ -1,0 +1,15 @@
+"""SafeReq: a verified HTTP/1.1 request checker and canonicalizer, written in Rattle."""
+
+module(name = "safereq", version = "0.1.0")
+
+# Rattle has no package registry: its repository is the dependency, as in its
+# tests/outside example. It is a git submodule pinned to one commit; the
+# `rattle` compiler itself must exist at third_party/rattle/rattle/build/rattle
+# (bootstrap it there, see CLAUDE.md).
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "third_party/rattle/rattle",
+)
+
+bazel_dep(name = "rules_shell", version = "0.8.0")

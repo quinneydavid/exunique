@@ -1,0 +1,8 @@
+id     = "HDR-002"
+title  = "Duplicate Host headers rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "duplicate_host"
+refs   = ["RFC 9112 §3.2", "SPEC §A5.3"]
+tags   = ["headers", "host", "singleton"]
+source = 'GET / HTTP/1.1\r\nHost: example.com\r\nHost: evil.example\r\n\r\n'

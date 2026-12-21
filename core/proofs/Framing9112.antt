@@ -1,0 +1,765 @@
+-- Theorem T6 (SPEC.md §B4): every RFC 9112-conformant recipient reads an accepted request to its exact
+-- end and decodes the same body, whatever lenience choices it makes and whatever octets follow on the
+-- connection.
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.safereq_core.crate.proofs.Chunks use hex_from-zero-first
+from Rattle.safereq_core.crate.proofs.Framing use same-eq
+from Rattle.safereq_core.crate.proofs.Unambiguity use stop-unique
+from Rattle.safereq_core.specs.Grammar use
+  AllChunks, AllLines, AllOf, Body, CR, Chunk, ChunkOk, ExtOk, FieldLine, FieldLines, FieldValue,
+  Filled, Framing, Head, LF, LineText, Parse, SP, StartsIn, Syntax, chunked, chunked_word,
+  chunks_data, chunks_text, cl_ok, content_length, dec_from, framing, framing_of, hex_from,
+  is_alpha, is_digit, is_field_vchar, is_hexdig, is_tchar, is_ws, joined, length_of, lower,
+  lowered, no_body, refused, same, transfer_encoding, values_named
+from Rattle.safereq_core.specs.Rfc9112 use
+  AllCl, AllWs, BodyRead, ChunksRead, Element, FieldOf, FieldsOf, Frame, FrameOf, Group,
+  HeaderFields, Lenience, LinesTo, ReadLine, Reads, SizeLine, SkipEmpty, cl_digits, coding_name,
+  concat, cr_to_sp, elements, flatten, folded, frame_chunked, frame_length, frame_none, last_of,
+  split_commas, trim, trim_left, ws_start
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use
+  List, [], append-nil, append_assoc, append_cancel_right, head-eq_of_cons-eq, nil≢cons, reverse,
+  reverse-append, reverse-cons, reverse-reverse, tail-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- General list, `AllOf`, and `StartsIn` helpers ---------------------------------------------------------------
+
+AllOf-mono : (p q : ℕ → Bool) → ((x : ℕ) → p x ≡ true → q x ≡ true)
+  → (xs : List ℕ) → AllOf p xs → AllOf q xs
+AllOf-mono _ _ _ [] _ = tt
+AllOf-mono p q f (x ∷ xs) h = (f x h.0, AllOf-mono p q f xs h.1)
+
+AllOf-append : (p : ℕ → Bool) (a b : List ℕ) → AllOf p a → AllOf p b → AllOf p (a ++ b)
+AllOf-append _ [] _ _ hb = hb
+AllOf-append p (x ∷ xs) b ha hb = (ha.0, AllOf-append p xs b ha.1 hb)
+
+AllOf-reverse : (p : ℕ → Bool) (a : List ℕ) → AllOf p a → AllOf p (reverse a)
+AllOf-reverse _ [] _ = tt
+AllOf-reverse p (x ∷ xs) h =
+  subst (AllOf p) (sym (reverse-cons x xs))
+    (AllOf-append p (reverse xs) (x ∷ []) (AllOf-reverse p xs h.1) (h.0, tt))
+
+StartsIn-of-AllOf : (p : ℕ → Bool) (xs : List ℕ) → AllOf p xs → StartsIn p xs
+StartsIn-of-AllOf _ [] _ = tt
+StartsIn-of-AllOf _ (_ ∷ _) h = h.0
+
+StartsIn-mono : (p q : ℕ → Bool) → ((x : ℕ) → p x ≡ true → q x ≡ true)
+  → (xs : List ℕ) → StartsIn p xs → StartsIn q xs
+StartsIn-mono _ _ _ [] _ = tt
+StartsIn-mono _ _ f (x ∷ _) h = f x h
+
+append-eq-of-length-eq : (a b u v : List ℕ) → length a ≡ length b → a ++ u ≡ b ++ v → (a ≡ b) × (u ≡ v)
+append-eq-of-length-eq [] [] u v _ e = (refl, e)
+append-eq-of-length-eq [] (_ ∷ _) _ _ el _ = absurd (omega only el)
+append-eq-of-length-eq (_ ∷ _) [] _ _ el _ = absurd (omega only el)
+append-eq-of-length-eq (x ∷ xs) (y ∷ ys) u v el e =
+  let rest = append-eq-of-length-eq xs ys u v (omega only el) (tail-eq_of_cons-eq e) in
+  (λ i. head-eq_of_cons-eq e i ∷ rest.0 i, rest.1)
+
+not-eqb-apart : (k x : ℕ) → not (eqb x k) ≡ true → eqb x k ≡ true → ⊥
+not-eqb-apart _ _ h1 h2 = grind_qf only (h1, h2)
+
+-- Lines (§2.2): `cr_to_sp`, `ReadLine`, `SkipEmpty`, `LinesTo` ------------------------------------------------
+
+pub cr_to_sp-id : (t : List ℕ) → AllOf (λ x. not (eqb x CR)) t → cr_to_sp t ≡ t
+cr_to_sp-id [] _ = refl
+cr_to_sp-id (x ∷ xs) h =
+  let hx : cond (eqb x CR) SP x ≡ x = grind_qf only h.0 in
+  λ i. hx i ∷ cr_to_sp-id xs h.1 i
+
+no-crlf-to-no-cr : (l : List ℕ)
+  → AllOf (λ x. not (eqb x CR || eqb x LF)) l → AllOf (λ x. not (eqb x CR)) l
+no-crlf-to-no-cr =
+  AllOf-mono (λ x. not (eqb x CR || eqb x LF)) (λ x. not (eqb x CR)) (λ _ h. grind_qf only h)
+
+no-crlf-to-no-lf : (l : List ℕ)
+  → AllOf (λ x. not (eqb x CR || eqb x LF)) l → AllOf (λ x. not (eqb x LF)) l
+no-crlf-to-no-lf =
+  AllOf-mono (λ x. not (eqb x CR || eqb x LF)) (λ x. not (eqb x LF)) (λ _ h. grind_qf only h)
+
+pub joined-append : (ls : List (List ℕ)) (rest more : List ℕ)
+  → joined ls rest ++ more ≡ joined ls (rest ++ more)
+joined-append [] _ _ = refl
+joined-append (l ∷ ls) rest more =
+  append_assoc l (CR ∷ LF ∷ joined ls rest) more
+  ∙ ap (λ r. l ++ (CR ∷ LF ∷ r)) (joined-append ls rest more)
+
+pub read-line-mk : (len : Lenience) (l tail : List ℕ)
+  → AllOf (λ x. not (eqb x CR || eqb x LF)) l
+  → ReadLine len (l ++ (CR ∷ LF ∷ tail)) l tail
+read-line-mk len l tail h =
+  (l ++ (CR ∷ []),
+   l,
+   AllOf-append (λ x. not (eqb x LF)) l (CR ∷ []) (no-crlf-to-no-lf l h) (refl, tt),
+   sym (append_assoc l (CR ∷ []) (LF ∷ tail)),
+   inl refl,
+   inl (no-crlf-to-no-cr l h, refl))
+
+pub read-line-unique : (len : Lenience) (l tail line after : List ℕ)
+  → AllOf (λ x. not (eqb x CR || eqb x LF)) l
+  → ReadLine len (l ++ (CR ∷ LF ∷ tail)) line after
+  → (line ≡ l) × (after ≡ tail)
+read-line-unique len l tail line after h (raw, text, hno_lf, heq, hcr, hel) =
+  let e1 : (l ++ (CR ∷ [])) ++ (LF ∷ tail) ≡ raw ++ (LF ∷ after) =
+    append_assoc l (CR ∷ []) (LF ∷ tail) ∙ heq in
+  let sp = stop-unique (λ x. not (eqb x LF)) (λ x. eqb x LF) (not-eqb-apart LF)
+             (l ++ (CR ∷ [])) raw (LF ∷ tail) (LF ∷ after)
+             (AllOf-append (λ x. not (eqb x LF)) l (CR ∷ []) (no-crlf-to-no-lf l h) (refl, tt))
+             hno_lf refl refl e1 in
+  let eraw : raw ≡ l ++ (CR ∷ []) = sym sp.0 in
+  let eafter : after ≡ tail = sym (tail-eq_of_cons-eq sp.1) in
+  let etext : text ≡ l =
+    elim hcr [
+      inl h1 ↦ append_cancel_right text l (CR ∷ []) (sym h1 ∙ eraw)
+    | inr h2 ↦
+        let er : reverse text ≡ CR ∷ reverse l =
+          ap reverse (sym h2.1 ∙ eraw) ∙ reverse-append l (CR ∷ []) in
+        let hst : StartsIn (λ x. not (eqb x CR)) (CR ∷ reverse l) =
+          subst (StartsIn (λ x. not (eqb x CR))) er h2.2 in
+        absurd (grind_qf only hst)
+    ] in
+  let eline : line ≡ l =
+    elim hel [
+      inl w ↦ w.1 ∙ etext
+    | inr w ↦ w.1 ∙ ap cr_to_sp etext ∙ cr_to_sp-id l (no-crlf-to-no-cr l h)
+    ] in
+  (eline, eafter)
+
+skip-empty-zero : (len : Lenience) (n : ℕ) (l tail s1 : List ℕ)
+  → LineText l → SkipEmpty len n (l ++ (CR ∷ LF ∷ tail)) s1
+  → s1 ≡ l ++ (CR ∷ LF ∷ tail)
+skip-empty-zero _ zero _ _ _ _ hs = sym hs
+skip-empty-zero len (suc _) l tail _ hlt (mid, hr, _) =
+  let res = read-line-unique len l tail [] mid hlt.1 hr in
+  absurd (subst Filled (sym res.0) hlt.0)
+
+pub lines-to-mk : (len : Lenience) (ls : List (List ℕ)) (tail : List ℕ)
+  → AllLines ls → LinesTo len (joined ls tail) ls tail
+lines-to-mk len [] tail _ = read-line-mk len [] tail tt
+lines-to-mk len (l ∷ ls) tail hall =
+  (joined ls tail, hall.0.0, read-line-mk len l (joined ls tail) hall.0.1, lines-to-mk len ls tail hall.1)
+
+pub lines-to-unique : (len : Lenience) (ls ls' : List (List ℕ)) (tail after : List ℕ)
+  → AllLines ls → LinesTo len (joined ls tail) ls' after
+  → (ls' ≡ ls) × (after ≡ tail)
+lines-to-unique len [] [] tail after _ hr =
+  (refl, (read-line-unique len [] tail [] after tt hr).1)
+lines-to-unique len [] (l' ∷ _) tail _ _ (mid, hf, hr, _) =
+  let res = read-line-unique len [] tail l' mid tt hr in
+  absurd (subst Filled res.0 hf)
+lines-to-unique len (l ∷ ls) [] tail after hall hr =
+  let res = read-line-unique len l (joined ls tail) [] after hall.0.1 hr in
+  absurd (subst Filled (sym res.0) hall.0.0)
+lines-to-unique len (l ∷ ls) (l' ∷ ls') tail after hall (mid, _, hr, hrest) =
+  let res = read-line-unique len l (joined ls tail) l' mid hall.0.1 hr in
+  let ih = lines-to-unique len ls ls' tail after hall.1
+             (subst (λ s. LinesTo len s ls' after) res.1 hrest) in
+  (λ i. res.0 i ∷ ih.0 i, ih.1)
+
+-- Header fields (§5.1, §5.2): `trim`, `FieldOf`, `HeaderFields` -----------------------------------------------
+
+trim_left-ws : (ows u : List ℕ) → AllOf is_ws ows → trim_left (ows ++ u) ≡ trim_left u
+trim_left-ws [] _ _ = refl
+trim_left-ws (x ∷ xs) u h =
+  ap (λ b. cond b (trim_left (xs ++ u)) (x ∷ (xs ++ u))) h.0
+  ∙ trim_left-ws xs u h.1
+
+trim_left-starts-nonws : (u : List ℕ) → StartsIn (λ x. not (is_ws x)) u → trim_left u ≡ u
+trim_left-starts-nonws [] _ = refl
+trim_left-starts-nonws (x ∷ xs) h =
+  let hf : is_ws x ≡ false = grind_qf only h in
+  ap (λ b. cond b (trim_left xs) (x ∷ xs)) hf
+
+vchar-not-ws : (compat : Bool) (x : ℕ) → is_field_vchar compat x ≡ true → not (is_ws x) ≡ true
+vchar-not-ws _ _ h = grind only h
+
+pub trim-ows-value : (compat : Bool) (ows1 v ows2 : List ℕ)
+  → AllOf is_ws ows1 → AllOf is_ws ows2 → FieldValue compat v
+  → trim (ows1 ++ (v ++ ows2)) ≡ v
+trim-ows-value _ ows1 [] ows2 hows1 hows2 _ =
+  let h1 : trim_left (ows1 ++ ows2) ≡ [] =
+    trim_left-ws ows1 ows2 hows1
+    ∙ ap trim_left (sym (append-nil ows2))
+    ∙ trim_left-ws ows2 [] hows2 in
+  ap (λ t. reverse (trim_left (reverse t))) h1
+trim-ows-value compat ows1 (x ∷ xs) ows2 hows1 hows2 hfv =
+  let h1 : trim_left (ows1 ++ ((x ∷ xs) ++ ows2)) ≡ (x ∷ xs) ++ ows2 =
+    trim_left-ws ows1 ((x ∷ xs) ++ ows2) hows1
+    ∙ trim_left-starts-nonws ((x ∷ xs) ++ ows2) (vchar-not-ws compat x hfv.1) in
+  let h2 : reverse ((x ∷ xs) ++ ows2) ≡ reverse ows2 ++ reverse (x ∷ xs) =
+    reverse-append (x ∷ xs) ows2 in
+  let hrev : StartsIn (λ y. not (is_ws y)) (reverse (x ∷ xs)) =
+    StartsIn-mono (is_field_vchar compat) (λ y. not (is_ws y)) (vchar-not-ws compat)
+      (reverse (x ∷ xs)) hfv.2 in
+  let h3 : trim_left (reverse ows2 ++ reverse (x ∷ xs)) ≡ reverse (x ∷ xs) =
+    trim_left-ws (reverse ows2) (reverse (x ∷ xs)) (AllOf-reverse is_ws ows2 hows2)
+    ∙ trim_left-starts-nonws (reverse (x ∷ xs)) hrev in
+  ap (λ t. reverse (trim_left (reverse t))) h1
+  ∙ ap (λ t. reverse (trim_left t)) h2
+  ∙ ap reverse h3
+  ∙ reverse-reverse (x ∷ xs)
+
+tchar-not-ws : (x : ℕ) → is_tchar x ≡ true → not (is_ws x) ≡ true
+tchar-not-ws _ h = grind only h
+
+tchar-not-58 : (x : ℕ) → is_tchar x ≡ true → not (eqb x 58) ≡ true
+tchar-not-58 _ h = grind only h
+
+field-line-ws-start-false : (compat : Bool) (l : List ℕ) (f : List ℕ × List ℕ)
+  → FieldLine compat l f → ws_start l ≡ false
+field-line-ws-start-false _ l ([], _) (_, _, hfill, _, _, _, _, _) = absurd hfill
+field-line-ws-start-false _ l (x ∷ _, _) (_, _, _, htchar, _, _, _, heq) =
+  ap ws_start heq ∙ grind only htchar.0
+
+field-of-mk : (compat : Bool) (len : Lenience) (l : List ℕ) (f : List ℕ × List ℕ)
+  → FieldLine compat l f → FieldOf len (l, []) f
+field-of-mk compat len l (name, value) fl =
+  let (ows1, ows2, hfill, htchar, hows1, hows2, hfv, heq) = fl in
+  (ows1 ++ (value ++ ows2),
+   heq,
+   hfill,
+   AllOf-mono is_tchar (λ x. not (eqb x 58)) tchar-not-58 name htchar,
+   StartsIn-of-AllOf (λ x. not (is_ws x)) (reverse name)
+     (AllOf-reverse (λ x. not (is_ws x)) name (AllOf-mono is_tchar (λ x. not (is_ws x)) tchar-not-ws name htchar)),
+   field-line-ws-start-false compat l (name, value) fl,
+   tt,
+   inl refl,
+   sym (trim-ows-value compat ows1 value ows2 hows1 hows2 hfv))
+
+fields-of-mk : (compat : Bool) (len : Lenience) (fls : List (List ℕ)) (fs : List (List ℕ × List ℕ))
+  → FieldLines compat fls fs → (gs : List Group) × (fls ≡ flatten gs) × FieldsOf len gs fs
+fields-of-mk _ _ [] [] _ = ([], refl, tt)
+fields-of-mk _ _ [] (_ ∷ _) h = absurd h
+fields-of-mk _ _ (_ ∷ _) [] h = absurd h
+fields-of-mk compat len (l ∷ ls) (f ∷ fs) h =
+  let ih = fields-of-mk compat len ls fs h.1 in
+  ((l, []) ∷ ih.0, ap (λ r. l ∷ r) ih.1, (field-of-mk compat len l f h.0, ih.2))
+
+pub header-fields-mk : (compat : Bool) (len : Lenience) (fls : List (List ℕ)) (fs : List (List ℕ × List ℕ))
+  → FieldLines compat fls fs → HeaderFields len fls fs
+header-fields-mk compat len fls fs hfls =
+  let res = fields-of-mk compat len fls fs hfls in
+  ([], res.0, tt, res.1, res.2)
+
+field-of-unique : (compat : Bool) (len : Lenience) (l : List ℕ) (f1 f2 : List ℕ × List ℕ)
+  → FieldLine compat l f1 → FieldOf len (l, []) f2 → f2 ≡ f1
+field-of-unique compat _ l (n1, v1) (n2, v2)
+  (ows1, ows2, _, htchar, hows1, hows2, hfv, heq1)
+  (rest, heq2, _, hno58, _, _, _, _, hval) =
+  let sp = stop-unique (λ x. not (eqb x 58)) (λ x. eqb x 58) (not-eqb-apart 58)
+             n2 n1 (58 ∷ rest) (58 ∷ (ows1 ++ (v1 ++ ows2)))
+             hno58 (AllOf-mono is_tchar (λ x. not (eqb x 58)) tchar-not-58 n1 htchar)
+             refl refl (sym heq2 ∙ heq1) in
+  let ev : v2 ≡ v1 =
+    hval ∙ ap trim (tail-eq_of_cons-eq sp.1) ∙ trim-ows-value compat ows1 v1 ows2 hows1 hows2 hfv in
+  λ i. (sp.0 i, ev i)
+
+all-ws-nil-of-field-lines : (compat : Bool) (ws rest : List (List ℕ)) (fs : List (List ℕ × List ℕ))
+  → AllWs ws → FieldLines compat (ws ++ rest) fs → ws ≡ []
+all-ws-nil-of-field-lines _ [] _ _ _ _ = refl
+all-ws-nil-of-field-lines _ (_ ∷ _) _ [] _ hfls = absurd hfls
+all-ws-nil-of-field-lines compat (l ∷ _) _ (f ∷ _) hws hfls =
+  let hf = field-line-ws-start-false compat l f hfls.0 in
+  absurd (grind_qf only (hws.0, hf))
+
+fields-of-unique : (compat : Bool) (len : Lenience) (gs : List Group) (pfs fields : List (List ℕ × List ℕ))
+  → FieldLines compat (flatten gs) pfs → FieldsOf len gs fields → fields ≡ pfs
+fields-of-unique _ _ [] [] [] _ _ = refl
+fields-of-unique _ _ [] [] (_ ∷ _) _ hfof = absurd hfof
+fields-of-unique _ _ [] (_ ∷ _) _ hfls _ = absurd hfls
+fields-of-unique _ _ ((_, _) ∷ _) [] _ hfls _ = absurd hfls
+fields-of-unique _ _ ((_, _) ∷ _) (_ ∷ _) [] _ hfof = absurd hfof
+fields-of-unique compat len ((l, cs) ∷ gs) (pf ∷ pfs) (f ∷ fields) hfls hfof =
+  let hcs : cs ≡ [] = all-ws-nil-of-field-lines compat cs (flatten gs) pfs hfof.0.6 hfls.1 in
+  let hfof0' : FieldOf len (l, []) f = subst (λ c. FieldOf len (l, c) f) hcs hfof.0 in
+  let ef : f ≡ pf = field-of-unique compat len l pf f hfls.0 hfof0' in
+  let hfls' : FieldLines compat (flatten gs) pfs =
+    subst (λ c. FieldLines compat (c ++ flatten gs) pfs) hcs hfls.1 in
+  let ih : fields ≡ pfs = fields-of-unique compat len gs pfs fields hfls' hfof.1 in
+  λ i. ef i ∷ ih i
+
+pub header-fields-unique : (compat : Bool) (len : Lenience) (fls : List (List ℕ))
+  (pfs fields : List (List ℕ × List ℕ))
+  → FieldLines compat fls pfs → HeaderFields len fls fields → fields ≡ pfs
+header-fields-unique compat len fls pfs fields hfls (dropped, gs, hws, heq, hfof) =
+  let hfls' : FieldLines compat (dropped ++ flatten gs) pfs =
+    subst (λ ls. FieldLines compat ls pfs) heq hfls in
+  let hdrop : dropped ≡ [] = all-ws-nil-of-field-lines compat dropped (flatten gs) pfs hws hfls' in
+  let hfls'' : FieldLines compat (flatten gs) pfs =
+    subst (λ d. FieldLines compat (d ++ flatten gs) pfs) hdrop hfls' in
+  fields-of-unique compat len gs pfs fields hfls'' hfof
+
+-- Framing (§6.3): `split_commas`, `elements`, `cl_ok`/`cl_digits`, `coding_name`, `FrameOf` ------------------
+
+abbrev expected_frame : Framing → Frame
+expected_frame no_body = frame_none
+expected_frame (length_of n) = frame_length n
+expected_frame chunked = frame_chunked
+expected_frame refused = frame_none
+
+split_commas-no-comma : (v : List ℕ) → AllOf (λ x. not (eqb x 44)) v → split_commas v ≡ [ v ]
+split_commas-no-comma [] _ = refl
+split_commas-no-comma (x ∷ xs) h =
+  let hf : eqb x 44 ≡ false = grind_qf only h.0 in
+  let ih : split_commas xs ≡ [ xs ] = split_commas-no-comma xs h.1 in
+  rw (hf, ih) refl
+
+trim-no-ws : (v : List ℕ) → AllOf (λ x. not (is_ws x)) v → trim v ≡ v
+trim-no-ws v h =
+  let h1 : trim_left v ≡ v = trim_left-starts-nonws v (StartsIn-of-AllOf (λ x. not (is_ws x)) v h) in
+  let h2 : trim_left (reverse v) ≡ reverse v =
+    trim_left-starts-nonws (reverse v)
+      (StartsIn-of-AllOf (λ x. not (is_ws x)) (reverse v) (AllOf-reverse (λ x. not (is_ws x)) v h)) in
+  ap (λ t. reverse (trim_left (reverse t))) h1 ∙ ap reverse h2 ∙ reverse-reverse v
+
+same-nil-false : (v : List ℕ) → Filled v → same v [] ≡ false
+same-nil-false [] hf = absurd hf
+same-nil-false (_ ∷ _) _ = refl
+
+elements-singleton : (v : List ℕ) → Filled v
+  → AllOf (λ x. not (eqb x 44)) v → AllOf (λ x. not (is_ws x)) v
+  → elements [ v ] ≡ [ v ]
+elements-singleton v hf hnc hnw =
+  let hsc = split_commas-no-comma v hnc in
+  let htr = trim-no-ws v hnw in
+  let hsn = same-nil-false v hf in
+  rw (hsc, htr, hsn) refl
+
+cl_ok-props : (v : List ℕ) → cl_ok v ≡ true → Filled v × AllOf is_digit v × (cl_digits v ≡ true)
+cl_ok-props [] h = absurd (grind_qf only h)
+cl_ok-props (x ∷ xs) h =
+  let hdigs : all_digits (x ∷ xs) ≡ true = grind_qf only h in
+  let hall : AllOf is_digit (x ∷ xs) = to-all (x ∷ xs) hdigs in
+  (tt, hall, (grind_qf only (hall.0, to-rest xs hall.1)))
+  where
+    all_digits : List ℕ → Bool
+    all_digits [] = true
+    all_digits (y ∷ ys) = is_digit y && all_digits ys
+    to-all : (ys : List ℕ) → all_digits ys ≡ true → AllOf is_digit ys
+    to-all [] _ = tt
+    to-all (y ∷ ys) hy = (grind_qf only hy, to-all ys (grind_qf only hy))
+    rest : List ℕ → Bool
+    rest [] = true
+    rest (y ∷ ys) = is_digit y && rest ys
+    to-rest : (ys : List ℕ) → AllOf is_digit ys → rest ys ≡ true
+    to-rest [] _ = refl
+    to-rest (y ∷ ys) hy = grind_qf only (hy.0, to-rest ys hy.1)
+
+lower-is-alpha : (x : ℕ) → is_alpha (lower x) ≡ true → is_alpha x ≡ true
+lower-is-alpha _ h = grind only h
+
+AllOf-is_alpha-of-lowered : (v w : List ℕ) → lowered v ≡ w → AllOf is_alpha w → AllOf is_alpha v
+AllOf-is_alpha-of-lowered [] _ _ _ = tt
+AllOf-is_alpha-of-lowered (_ ∷ _) [] e _ = absurd (nil≢cons (sym e))
+AllOf-is_alpha-of-lowered (x ∷ xs) (_ ∷ ys) e hw =
+  (lower-is-alpha x (ap is_alpha (head-eq_of_cons-eq e) ∙ hw.0),
+   AllOf-is_alpha-of-lowered xs ys (tail-eq_of_cons-eq e) hw.1)
+
+chunked_word-alpha : AllOf is_alpha chunked_word
+chunked_word-alpha = (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))
+
+chunked-val-props : (v : List ℕ) → same (lowered v) chunked_word ≡ true → Filled v × AllOf is_alpha v
+chunked-val-props [] h = absurd (nil≢cons (same-eq (lowered []) chunked_word h))
+chunked-val-props (x ∷ xs) h =
+  (tt, AllOf-is_alpha-of-lowered (x ∷ xs) chunked_word (same-eq (lowered (x ∷ xs)) chunked_word h) chunked_word-alpha)
+
+coding_name-no-ws-semi : (v : List ℕ) → AllOf (λ x. not (is_ws x || eqb x 59)) v → coding_name v ≡ v
+coding_name-no-ws-semi [] _ = refl
+coding_name-no-ws-semi (x ∷ xs) h =
+  let hf : (is_ws x || eqb x 59) ≡ false = grind_qf only h.0 in
+  ap (λ b. cond b [] (x ∷ coding_name xs)) hf ∙ ap (λ r. x ∷ r) (coding_name-no-ws-semi xs h.1)
+
+elements-cl : (v : List ℕ) → cl_ok v ≡ true → elements [ v ] ≡ [ v ]
+elements-cl v h =
+  let p = cl_ok-props v h in
+  elements-singleton v p.0
+    (AllOf-mono is_digit (λ x. not (eqb x 44)) (λ _ d. grind only d) v p.1)
+    (AllOf-mono is_digit (λ x. not (is_ws x)) (λ _ d. grind only d) v p.1)
+
+elements-chunked : (v : List ℕ) → same (lowered v) chunked_word ≡ true
+  → (elements [ v ] ≡ [ v ]) × (coding_name v ≡ v)
+elements-chunked v h =
+  let p = chunked-val-props v h in
+  (elements-singleton v p.0
+     (AllOf-mono is_alpha (λ x. not (eqb x 44)) (λ _ a. grind only a) v p.1)
+     (AllOf-mono is_alpha (λ x. not (is_ws x)) (λ _ a. grind only a) v p.1),
+   coding_name-no-ws-semi v
+     (AllOf-mono is_alpha (λ x. not (is_ws x || eqb x 59)) (λ _ a. grind only a) v p.1))
+
+abbrev DecideFrame : Lenience → Frame → List (List ℕ) → List (List ℕ) → Type 0
+DecideFrame _ fr [] [] = fr ≡ frame_none
+DecideFrame len fr [] (c ∷ cs) =
+  (n : ℕ) × AllCl (c ∷ cs) n × ((cs ≡ []) ⊎ (len.cl_list ≡ true)) × (fr ≡ frame_length n)
+DecideFrame len fr (t ∷ ts) cls =
+  (same (lowered (coding_name (last_of (t ∷ ts)))) chunked_word ≡ true)
+  × ((cls ≡ []) ⊎ (len.te_over_cl ≡ true)) × (fr ≡ frame_chunked)
+
+pub frame-of-mk : (compat : Bool) (len : Lenience) (fs : List (List ℕ × List ℕ)) (rest body : List ℕ)
+  → Body compat (framing fs) rest body
+  → FrameOf len fs (expected_frame (framing fs))
+frame-of-mk compat len fs rest body hb =
+  go (values_named content_length fs) (values_named transfer_encoding fs) refl refl hb
+  where
+    go : (cls tes : List (List ℕ))
+      → values_named content_length fs ≡ cls → values_named transfer_encoding fs ≡ tes
+      → Body compat (framing fs) rest body
+      → FrameOf len fs (expected_frame (framing fs))
+    go [] [] ecls etes _ =
+      let efr : framing fs ≡ no_body =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      let h1 : DecideFrame len frame_none (elements (values_named transfer_encoding fs)) (elements (values_named content_length fs)) =
+        subst (λ te. DecideFrame len frame_none te (elements (values_named content_length fs))) (sym (ap elements etes))
+          (subst (λ cl. DecideFrame len frame_none [] cl) (sym (ap elements ecls)) refl) in
+      subst (λ f. FrameOf len fs (expected_frame f)) (sym efr) h1
+    go (v ∷ []) [] ecls etes hbd =
+      let efr : framing fs ≡ elim (cl_ok v) [ true ↦ length_of (dec_from 0 v) | false ↦ refused ] =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v ∷ [])) etes in
+      go_cl (cl_ok v) refl efr hbd
+      where
+        go_cl : (b : Bool) → cl_ok v ≡ b
+          → framing fs ≡ elim b [ true ↦ length_of (dec_from 0 v) | false ↦ refused ]
+          → Body compat (framing fs) rest body
+          → FrameOf len fs (expected_frame (framing fs))
+        go_cl false _ efr hbd' = absurd (subst (λ f. Body compat f rest body) efr hbd')
+        go_cl true hok efr _ =
+          let p = cl_ok-props v hok in
+          let hel : elements (values_named content_length fs) ≡ [ v ] =
+            ap elements ecls ∙ elements-cl v hok in
+          let hte : elements (values_named transfer_encoding fs) ≡ [] =
+            ap elements etes in
+          let h1 : DecideFrame len (frame_length (dec_from 0 v)) (elements (values_named transfer_encoding fs)) (elements (values_named content_length fs)) =
+            subst (λ te. DecideFrame len (frame_length (dec_from 0 v)) te (elements (values_named content_length fs))) (sym hte)
+              (subst (λ cl. DecideFrame len (frame_length (dec_from 0 v)) [] cl) (sym hel)
+                (dec_from 0 v, (p.2, refl, tt), inl refl, refl)) in
+          subst (λ f. FrameOf len fs (expected_frame f)) (sym efr) h1
+    go [] (v ∷ []) ecls etes hbd =
+      let efr : framing fs ≡ elim (same (lowered v) chunked_word) [ true ↦ chunked | false ↦ refused ] =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      go_te (same (lowered v) chunked_word) refl efr hbd
+      where
+        go_te : (b : Bool) → same (lowered v) chunked_word ≡ b
+          → framing fs ≡ elim b [ true ↦ chunked | false ↦ refused ]
+          → Body compat (framing fs) rest body
+          → FrameOf len fs (expected_frame (framing fs))
+        go_te false _ efr hbd' = absurd (subst (λ f. Body compat f rest body) efr hbd')
+        go_te true hch efr _ =
+          let ep = elements-chunked v hch in
+          let hel : elements (values_named transfer_encoding fs) ≡ [ v ] =
+            ap elements etes ∙ ep.0 in
+          let hcl : elements (values_named content_length fs) ≡ [] =
+            ap elements ecls in
+          let h1 : DecideFrame len frame_chunked (elements (values_named transfer_encoding fs)) (elements (values_named content_length fs)) =
+            subst (λ te. DecideFrame len frame_chunked te (elements (values_named content_length fs))) (sym hel)
+              (subst (λ cl. DecideFrame len frame_chunked [ v ] cl) (sym hcl)
+                (ap (λ u. same (lowered u) chunked_word) ep.1 ∙ hch, inl refl, refl)) in
+          subst (λ f. FrameOf len fs (expected_frame f)) (sym efr) h1
+    go (v1 ∷ v2 ∷ vs) _ ecls etes hbd =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v1 ∷ v2 ∷ vs)) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+    go [] (_ ∷ _ ∷ _) ecls etes hbd =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+    go (v ∷ []) (_ ∷ _) ecls etes hbd =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v ∷ [])) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+
+pub frame-of-unique : (compat : Bool) (len : Lenience) (fs : List (List ℕ × List ℕ))
+  (rest body : List ℕ) (frame : Frame)
+  → Body compat (framing fs) rest body → FrameOf len fs frame
+  → frame ≡ expected_frame (framing fs)
+frame-of-unique compat len fs rest body frame hb hfr =
+  go (values_named content_length fs) (values_named transfer_encoding fs) refl refl hb hfr
+  where
+    go : (cls tes : List (List ℕ))
+      → values_named content_length fs ≡ cls → values_named transfer_encoding fs ≡ tes
+      → Body compat (framing fs) rest body → FrameOf len fs frame
+      → frame ≡ expected_frame (framing fs)
+    go [] [] ecls etes _ hfr' =
+      let efr : framing fs ≡ no_body =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      let h1 : DecideFrame len frame [] [] =
+        subst (λ cl. DecideFrame len frame [] cl) (ap elements ecls)
+          (subst (λ te. DecideFrame len frame te (elements (values_named content_length fs))) (ap elements etes) hfr') in
+      h1 ∙ ap expected_frame (sym efr)
+    go (v ∷ []) [] ecls etes hbd hfr' =
+      let efr : framing fs ≡ elim (cl_ok v) [ true ↦ length_of (dec_from 0 v) | false ↦ refused ] =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v ∷ [])) etes in
+      go_cl (cl_ok v) refl efr hbd hfr'
+      where
+        go_cl : (b : Bool) → cl_ok v ≡ b
+          → framing fs ≡ elim b [ true ↦ length_of (dec_from 0 v) | false ↦ refused ]
+          → Body compat (framing fs) rest body → FrameOf len fs frame
+          → frame ≡ expected_frame (framing fs)
+        go_cl false _ efr hbd' _ = absurd (subst (λ f. Body compat f rest body) efr hbd')
+        go_cl true hok efr _ hfr'' =
+          let hel : elements (values_named content_length fs) ≡ [ v ] =
+            ap elements ecls ∙ elements-cl v hok in
+          let h1 : DecideFrame len frame [] [ v ] =
+            subst (λ cl. DecideFrame len frame [] cl) hel
+              (subst (λ te. DecideFrame len frame te (elements (values_named content_length fs))) (ap elements etes) hfr'') in
+          h1.3 ∙ ap frame_length (sym h1.1.1) ∙ ap expected_frame (sym efr)
+    go [] (v ∷ []) ecls etes hbd hfr' =
+      let efr : framing fs ≡ elim (same (lowered v) chunked_word) [ true ↦ chunked | false ↦ refused ] =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      go_te (same (lowered v) chunked_word) refl efr hbd hfr'
+      where
+        go_te : (b : Bool) → same (lowered v) chunked_word ≡ b
+          → framing fs ≡ elim b [ true ↦ chunked | false ↦ refused ]
+          → Body compat (framing fs) rest body → FrameOf len fs frame
+          → frame ≡ expected_frame (framing fs)
+        go_te false _ efr hbd' _ = absurd (subst (λ f. Body compat f rest body) efr hbd')
+        go_te true hch efr _ hfr'' =
+          let hel : elements (values_named transfer_encoding fs) ≡ [ v ] =
+            ap elements etes ∙ (elements-chunked v hch).0 in
+          let h1 : DecideFrame len frame [ v ] [] =
+            subst (λ cl. DecideFrame len frame [ v ] cl) (ap elements ecls)
+              (subst (λ te. DecideFrame len frame te (elements (values_named content_length fs))) hel hfr'') in
+          h1.2 ∙ ap expected_frame (sym efr)
+    go (v1 ∷ v2 ∷ vs) _ ecls etes hbd _ =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v1 ∷ v2 ∷ vs)) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+    go [] (_ ∷ _ ∷ _) ecls etes hbd _ =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of []) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+    go (v ∷ []) (_ ∷ _) ecls etes hbd _ =
+      let efr : framing fs ≡ refused =
+        ap (λ c. framing_of c (values_named transfer_encoding fs)) ecls ∙ ap (framing_of (v ∷ [])) etes in
+      absurd (subst (λ f. Body compat f rest body) efr hbd)
+
+-- Chunked body (§7.1): `SizeLine`, `ChunksRead`, `BodyRead` ---------------------------------------------------
+
+ext-no-crlf : (compat : Bool) (ext : List ℕ)
+  → ExtOk compat ext → AllOf (λ x. not (eqb x CR || eqb x LF)) ext
+ext-no-crlf false ext ok = subst (AllOf (λ x. not (eqb x CR || eqb x LF))) (sym ok) tt
+ext-no-crlf true ext ok =
+  AllOf-mono (λ x. is_tchar x || eqb x 59 || eqb x 61) (λ x. not (eqb x CR || eqb x LF))
+    (λ _ h. grind only h) ext ok.1
+
+ext-starts-ws-semi : (compat : Bool) (ext : List ℕ)
+  → ExtOk compat ext → StartsIn (λ x. is_ws x || eqb x 59) ext
+ext-starts-ws-semi false ext ok = subst (StartsIn (λ x. is_ws x || eqb x 59)) (sym ok) tt
+ext-starts-ws-semi true ext ok =
+  StartsIn-mono (eqb 59) (λ x. is_ws x || eqb x 59) (λ _ h. grind only h) ext ok.0
+
+hexdig-no-crlf : (sz : List ℕ) → AllOf is_hexdig sz → AllOf (λ x. not (eqb x CR || eqb x LF)) sz
+hexdig-no-crlf = AllOf-mono is_hexdig (λ x. not (eqb x CR || eqb x LF)) (λ _ h. grind only h)
+
+hexdig-apart-ws-semi : (x : ℕ) → is_hexdig x ≡ true → (is_ws x || eqb x 59) ≡ true → ⊥
+hexdig-apart-ws-semi _ h1 h2 = grind only (h1, h2)
+
+size-line-unique : (compat : Bool) (sz ext size' : List ℕ)
+  → AllOf is_hexdig sz → ExtOk compat ext → SizeLine (sz ++ ext) size' → size' ≡ sz
+size-line-unique compat sz ext size' hhex hext (ext', heq, _, hhex', hst') =
+  let sp = stop-unique is_hexdig (λ x. is_ws x || eqb x 59) hexdig-apart-ws-semi
+             size' sz ext' ext hhex' hhex hst' (ext-starts-ws-semi compat ext hext) (sym heq) in
+  sp.0
+
+chunk-size-nonzero : (compat : Bool) (sz ext oct : List ℕ)
+  → ChunkOk compat (sz, ext, oct) → hex_from 0 sz ≡ 0 → ⊥
+chunk-size-nonzero _ [] _ _ hc _ = absurd hc.0
+chunk-size-nonzero _ (x ∷ xs) _ _ hc hz =
+  let hx48 = hex_from-zero-first x xs hc.2.0 hz in
+  grind_qf only (hc.1, hx48)
+
+chunk-octets-filled : (compat : Bool) (sz ext oct : List ℕ)
+  → ChunkOk compat (sz, ext, oct) → Filled oct
+chunk-octets-filled compat sz ext [] hc = absurd (chunk-size-nonzero compat sz ext [] hc hc.5)
+chunk-octets-filled _ _ _ (_ ∷ _) _ = tt
+
+chunks_text-nil-append : (le more : List ℕ)
+  → chunks_text [] le ++ more ≡ (48 ∷ le) ++ (CR ∷ LF ∷ (CR ∷ LF ∷ more))
+chunks_text-nil-append le more =
+  ap (λ r. 48 ∷ r) (append_assoc le (CR ∷ LF ∷ CR ∷ LF ∷ []) more)
+
+chunks_text-cons-append : (sz ext oct : List ℕ) (cs : List Chunk) (le more : List ℕ)
+  → chunks_text ((sz, ext, oct) ∷ cs) le ++ more
+  ≡ (sz ++ ext) ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ (chunks_text cs le ++ more))))
+chunks_text-cons-append sz ext oct cs le more =
+  append_assoc sz (ext ++ (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_text cs le)))) more
+  ∙ ap (λ r. sz ++ r) (append_assoc ext (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ chunks_text cs le))) more)
+  ∙ ap (λ r. sz ++ (ext ++ (CR ∷ LF ∷ r))) (append_assoc oct (CR ∷ LF ∷ chunks_text cs le) more)
+  ∙ sym (append_assoc sz ext (CR ∷ LF ∷ (oct ++ (CR ∷ LF ∷ (chunks_text cs le ++ more)))))
+
+abbrev pub chunk_octets : List Chunk → List (List ℕ)
+chunk_octets [] = []
+chunk_octets ((_, _, oct) ∷ cs) = oct ∷ chunk_octets cs
+
+concat-chunk_octets : (cs : List Chunk) → concat (chunk_octets cs) ≡ chunks_data cs
+concat-chunk_octets [] = refl
+concat-chunk_octets ((_, _, oct) ∷ cs) = ap (λ r. oct ++ r) (concat-chunk_octets cs)
+
+pub chunks-read-mk : (compat : Bool) (len : Lenience) (cs : List Chunk) (le more : List ℕ)
+  → AllChunks compat cs → ExtOk compat le
+  → ChunksRead len (chunks_text cs le ++ more) (chunk_octets cs) more
+chunks-read-mk compat len [] le more _ hle =
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (48 ∷ le) =
+    (refl, ext-no-crlf compat le hle) in
+  (48 ∷ le,
+   48 ∷ [],
+   CR ∷ LF ∷ more,
+   [],
+   subst (λ s. ReadLine len s (48 ∷ le) (CR ∷ LF ∷ more))
+     (sym (chunks_text-nil-append le more))
+     (read-line-mk len (48 ∷ le) (CR ∷ LF ∷ more) hline),
+   (le, refl, tt, (refl, tt), ext-starts-ws-semi compat le hle),
+   refl,
+   read-line-mk len [] more tt)
+chunks-read-mk compat len ((sz, ext, oct) ∷ cs) le more hcs hle =
+  let hc = hcs.0 in
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (sz ++ ext) =
+    AllOf-append (λ x. not (eqb x CR || eqb x LF)) sz ext
+      (hexdig-no-crlf sz hc.2) (ext-no-crlf compat ext hc.4) in
+  let next = CR ∷ LF ∷ (chunks_text cs le ++ more) in
+  (sz ++ ext,
+   sz,
+   oct ++ next,
+   next,
+   chunks_text cs le ++ more,
+   subst (λ s. ReadLine len s (sz ++ ext) (oct ++ next))
+     (sym (chunks_text-cons-append sz ext oct cs le more))
+     (read-line-mk len (sz ++ ext) (oct ++ next) hline),
+   (ext, refl, hc.0, hc.2, ext-starts-ws-semi compat ext hc.4),
+   chunk-octets-filled compat sz ext oct hc,
+   hc.5,
+   refl,
+   read-line-mk len [] (chunks_text cs le ++ more) tt,
+   chunks-read-mk compat len cs le more hcs.1 hle)
+
+pub chunks-read-unique : (compat : Bool) (len : Lenience) (cs : List Chunk) (le more : List ℕ)
+  (ds : List (List ℕ)) (after : List ℕ)
+  → AllChunks compat cs → ExtOk compat le
+  → ChunksRead len (chunks_text cs le ++ more) ds after
+  → (after ≡ more) × (concat ds ≡ chunks_data cs)
+chunks-read-unique compat len [] le more [] after _ hle (line, size, mid, trailer, hr, hsl, _, htr) =
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (48 ∷ le) =
+    (refl, ext-no-crlf compat le hle) in
+  let r = read-line-unique len (48 ∷ le) (CR ∷ LF ∷ more) line mid hline
+            (subst (λ s. ReadLine len s line mid) (chunks_text-nil-append le more) hr) in
+  let tr = lines-to-unique len [] trailer more after tt
+             (subst (λ s. LinesTo len s trailer after) r.1 htr) in
+  (tr.1, refl)
+chunks-read-unique compat len [] le more (d ∷ _) _ _ hle (line, size, mid, _, _, hr, hsl, hfd, hlen, _, _, _) =
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (48 ∷ le) =
+    (refl, ext-no-crlf compat le hle) in
+  let r = read-line-unique len (48 ∷ le) (CR ∷ LF ∷ more) line mid hline
+            (subst (λ s. ReadLine len s line mid) (chunks_text-nil-append le more) hr) in
+  let esz : size ≡ 48 ∷ [] =
+    size-line-unique compat (48 ∷ []) le size (refl, tt) hle
+      (subst (λ l. SizeLine l size) r.0 hsl) in
+  let h0 : 0 ≡ length d = ap (hex_from 0) (sym esz) ∙ hlen in
+  let hbad : ⊥ =
+    elim d as (λ xs. Filled xs → 0 ≡ length xs → ⊥) [
+      [] ↦ λ hf _. hf
+    | _ ∷ _ ↦ λ _ hz. omega only hz
+    ] hfd h0 in
+  absurd hbad
+chunks-read-unique compat len ((sz, ext, oct) ∷ cs) le more [] _ hcs _ (line, size, mid, _, hr, hsl, hz, _) =
+  let hc = hcs.0 in
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (sz ++ ext) =
+    AllOf-append (λ x. not (eqb x CR || eqb x LF)) sz ext
+      (hexdig-no-crlf sz hc.2) (ext-no-crlf compat ext hc.4) in
+  let r = read-line-unique len (sz ++ ext) (oct ++ (CR ∷ LF ∷ (chunks_text cs le ++ more))) line mid hline
+            (subst (λ s. ReadLine len s line mid) (chunks_text-cons-append sz ext oct cs le more) hr) in
+  let esz : size ≡ sz =
+    size-line-unique compat sz ext size hc.2 hc.4 (subst (λ l. SizeLine l size) r.0 hsl) in
+  absurd (chunk-size-nonzero compat sz ext oct hc (ap (hex_from 0) (sym esz) ∙ hz))
+chunks-read-unique compat len ((sz, ext, oct) ∷ cs) le more (d ∷ ds) after hcs hle
+  (line, size, mid, next, s2, hr, hsl, _, hlen, hmid, hr2, hrest) =
+  let hc = hcs.0 in
+  let hline : AllOf (λ x. not (eqb x CR || eqb x LF)) (sz ++ ext) =
+    AllOf-append (λ x. not (eqb x CR || eqb x LF)) sz ext
+      (hexdig-no-crlf sz hc.2) (ext-no-crlf compat ext hc.4) in
+  let r = read-line-unique len (sz ++ ext) (oct ++ (CR ∷ LF ∷ (chunks_text cs le ++ more))) line mid hline
+            (subst (λ s. ReadLine len s line mid) (chunks_text-cons-append sz ext oct cs le more) hr) in
+  let esz : size ≡ sz =
+    size-line-unique compat sz ext size hc.2 hc.4 (subst (λ l. SizeLine l size) r.0 hsl) in
+  let elen : length d ≡ length oct = sym hlen ∙ ap (hex_from 0) esz ∙ hc.5 in
+  let sp = append-eq-of-length-eq d oct next (CR ∷ LF ∷ (chunks_text cs le ++ more))
+             elen (sym hmid ∙ r.1) in
+  let r2 = read-line-unique len [] (chunks_text cs le ++ more) [] s2 tt
+             (subst (λ s. ReadLine len s [] s2) sp.1 hr2) in
+  let ih = chunks-read-unique compat len cs le more ds after hcs.1 hle
+             (subst (λ s. ChunksRead len s ds after) r2.1 hrest) in
+  (ih.0, λ i. sp.0 i ++ ih.1 i)
+
+body-read-mk : (compat : Bool) (len : Lenience) (fr : Framing) (rest body more : List ℕ)
+  → Body compat fr rest body → BodyRead len (expected_frame fr) (rest ++ more) body more
+body-read-mk _ _ no_body rest body more hb =
+  (hb.1, sym (ap (λ r. r ++ more) hb.0))
+body-read-mk _ _ (length_of _) rest body more hb =
+  (ap (λ r. r ++ more) hb.0, hb.1)
+body-read-mk compat len chunked rest body more (cs, le, hcs, hle, hrest, hbody) =
+  (chunk_octets cs,
+   subst (λ r. ChunksRead len (r ++ more) (chunk_octets cs) more) (sym hrest)
+     (chunks-read-mk compat len cs le more hcs hle),
+   hbody ∙ sym (concat-chunk_octets cs))
+body-read-mk _ _ refused _ _ _ hb = absurd hb
+
+body-read-unique : (compat : Bool) (len : Lenience) (fr : Framing) (rest pbody more body after : List ℕ)
+  → Body compat fr rest pbody → BodyRead len (expected_frame fr) (rest ++ more) body after
+  → (after ≡ more) × (body ≡ pbody)
+body-read-unique _ _ no_body rest pbody more body after hb hr =
+  (hr.1 ∙ ap (λ r. r ++ more) hb.0, hr.0 ∙ sym hb.1)
+body-read-unique _ _ (length_of _) rest pbody more body after hb hr =
+  let sp = append-eq-of-length-eq body pbody after more
+             (hr.1 ∙ sym hb.1) (sym hr.0 ∙ ap (λ r. r ++ more) hb.0) in
+  (sp.1, sp.0)
+body-read-unique compat len chunked rest pbody more body after (cs, le, hcs, hle, hrest, hbody) (ds, hcr, hb_eq) =
+  let res = chunks-read-unique compat len cs le more ds after hcs hle
+              (subst (λ r. ChunksRead len (r ++ more) ds after) hrest hcr) in
+  (res.0, hb_eq ∙ res.1 ∙ sym hbody)
+body-read-unique _ _ refused _ _ _ _ _ hb _ = absurd hb
+
+-- Theorem T6 --------------------------------------------------------------------------------------------------
+
+pub syntax-read : (compat : Bool) (input : List ℕ) (p : Parse) → Syntax compat input p
+  → (len : Lenience) (more : List ℕ) → Reads len (input ++ more) p.body more
+syntax-read compat input p (rl, fls, rest, hhead, _, hfls, hbody) len more =
+  let heq : input ++ more ≡ joined (rl ∷ fls) (rest ++ more) =
+    ap (λ s. s ++ more) hhead.2 ∙ joined-append (rl ∷ fls) rest more in
+  (zero,
+   input ++ more,
+   rest ++ more,
+   rl,
+   fls,
+   p.fields,
+   expected_frame (framing p.fields),
+   refl,
+   subst (λ s. LinesTo len s (rl ∷ fls) (rest ++ more)) (sym heq)
+     (lines-to-mk len (rl ∷ fls) (rest ++ more) (hhead.0, hhead.1)),
+   header-fields-mk compat len fls p.fields hfls,
+   frame-of-mk compat len p.fields rest p.body hbody,
+   body-read-mk compat len (framing p.fields) rest p.body more hbody)
+
+pub syntax-read-unique : (compat : Bool) (input : List ℕ) (p : Parse) → Syntax compat input p
+  → (len : Lenience) (more body after : List ℕ) → Reads len (input ++ more) body after
+  → (after ≡ more) × (body ≡ p.body)
+syntax-read-unique compat input p (rl, fls, rest, hhead, _, hfls, hbody) len more body after
+  (n, s1, s2, rl', fls', fields, frame, hskip, hlines, hhf, hfr, hbr) =
+  let heq : input ++ more ≡ rl ++ (CR ∷ LF ∷ joined fls (rest ++ more)) =
+    ap (λ s. s ++ more) hhead.2 ∙ joined-append (rl ∷ fls) rest more in
+  let es1 : s1 ≡ joined (rl ∷ fls) (rest ++ more) =
+    skip-empty-zero len n rl (joined fls (rest ++ more)) s1 hhead.0
+      (subst (λ s. SkipEmpty len n s s1) heq hskip) in
+  let lres = lines-to-unique len (rl ∷ fls) (rl' ∷ fls') (rest ++ more) s2 (hhead.0, hhead.1)
+               (subst (λ s. LinesTo len s (rl' ∷ fls') s2) es1 hlines) in
+  let efls : fls' ≡ fls = tail-eq_of_cons-eq lres.0 in
+  let es2 : s2 ≡ rest ++ more = lres.1 in
+  let efields : fields ≡ p.fields =
+    header-fields-unique compat len fls p.fields fields hfls
+      (subst (λ ls. HeaderFields len ls fields) efls hhf) in
+  let eframe : frame ≡ expected_frame (framing p.fields) =
+    frame-of-unique compat len p.fields rest p.body frame hbody
+      (subst (λ fs. FrameOf len fs frame) efields hfr) in
+  let hbr' : BodyRead len (expected_frame (framing p.fields)) (rest ++ more) body after =
+    subst (λ s. BodyRead len (expected_frame (framing p.fields)) s body after) es2
+      (subst (λ fr. BodyRead len fr s2 body after) eframe hbr) in
+  body-read-unique compat len (framing p.fields) rest p.body more body after hbody hbr'

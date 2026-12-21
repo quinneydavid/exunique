@@ -1,0 +1,321 @@
+//! Field lines (SPEC.md §A5.1–A5.5, §A5.7).
+
+#![dialect(Rattle)]
+
+ghost { from native.List use get_elem? };
+ghost { from std.List use map };
+ghost { from Rattle.core.specs.Traits.Iterator use values };
+ghost { from Rattle.safereq_core.specs.Grammar use FieldLine, FieldLines, Framing as GFraming, cl_ok, dec_from, framing, lowered };
+ghost { from Rattle.safereq_core.specs.Code use compat_of, framing_is, line_text, line_texts, slice };
+ghost { from Rattle.safereq_core.specs.Host use CanonicalHost };
+ghost { from Rattle.safereq_core.specs.Accepts use HostValue, ProfileOk, field_line_text, fields_ok, head_bytes, host_name, host_values, kept as kept_fields, member, singletons_ok };
+
+use crate::chars::{eq_ignore_case, is_tchar, lowercase, HTAB, SP};
+use crate::head::{Line, Lines};
+use crate::host;
+use crate::profile::{ClientForwarding, Profile};
+use crate::reason::Reason;
+use crate::{fail, Fail};
+
+#[derive(Debug, Clone, PartialEq, Drop)]
+pub enum Framing {
+    None,
+    /// The value of the one `content-length` field.
+    Length(u64),
+    Chunked,
+}
+
+#[derive(Drop)]
+pub struct Fields {
+    pub host: Vec<u8>,
+    pub kept: Vec<(Vec<u8>, Vec<u8>)>,
+    pub framing: Framing,
+    /// Octets of the canonical form's `host` and kept field lines, CRLFs included (§A2 applies to them too).
+    pub canonical_bytes: usize,
+}
+
+const OVERRIDE: [&str; 5] = ["x-original-url", "x-rewrite-url", "x-http-method-override", "x-http-method", "x-method-override"];
+
+const FORWARDING: [&str; 7] =
+    ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-real-ip", "x-client-ip"];
+
+/// Removed from the canonical form (§A6), whatever their value.
+const STRIPPED: [&str; 9] =
+    ["host", "content-length", "transfer-encoding", "connection", "te", "upgrade", "keep-alive", "proxy-connection", "trailer"];
+
+#[total]
+fn among(name: &[u8], list: &[&str]) -> bool
+    ensures { result ≡ member name.now (values list.now) }
+{
+    let mut i = 0;
+    while i < list.len() {
+        if list[i].as_bytes() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[total]
+fn has_seen(seen: &[Vec<u8>], name: &[u8]) -> bool
+    ensures { result ≡ member name.now seen.now }
+{
+    let mut i = 0;
+    while i < seen.len() {
+        if seen[i].as_slice() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[total]
+pub fn check_fields(input: &[u8], lines: &Lines, profile: &Profile) -> Result<Fields, Fail>
+    requires {
+        (idx : ℕ) → elim (get_elem? lines.now.fields idx) [ None ↦ ⊤ | Some l ↦ (l.start < l.end) × (l.end ≤ length input.now) ]
+    }
+    ensures {
+        elim result [
+            Err _ ↦ ProfileOk profile.now
+                  → (fs : List (List ℕ × List ℕ)) → (canon : List ℕ)
+                  → FieldLines (compat_of profile.now) (line_texts input.now lines.now.fields) fs
+                  → (framing fs ≡ GFraming.refused → ⊥)
+                  → ((n : ℕ) → framing fs ≡ GFraming.length_of n → n ≤ profile.now.limits.max_body)
+                  → ((hv : List ℕ) × (name : List ℕ) × (host_values fs ≡ hv ∷ []) × HostValue hv name canon
+                     × ((profile.now.allowed_hosts ≡ []) ⊎ (member name profile.now.allowed_hosts ≡ true)))
+                  → singletons_ok profile.now.singleton_fields fs ≡ true
+                  → fields_ok profile.now.client_forwarding fs ≡ true
+                  → ((length (field_line_text (host_name, canon)) ≤ profile.now.limits.max_field_line)
+                     × ((idx : ℕ) → elim (get_elem? (kept_fields profile.now.client_forwarding fs) idx) [
+                         None ↦ ⊤
+                       | Some p ↦ length (field_line_text p) ≤ profile.now.limits.max_field_line
+                     ])
+                     × (head_bytes (field_line_text (host_name, canon) ∷ map field_line_text (kept_fields profile.now.client_forwarding fs)) ≤ profile.now.limits.max_header_bytes))
+                  → ⊥
+          | Ok f ↦ (fs : List (List ℕ × List ℕ))
+                 × FieldLines (compat_of profile.now) (line_texts input.now lines.now.fields) fs
+                 × framing_is f.framing (framing fs)
+                 × CanonicalHost f.host
+                 × ((n : ℕ) → framing fs ≡ GFraming.length_of n → n ≤ profile.now.limits.max_body)
+                 × (ProfileOk profile.now
+                    → (hv : List ℕ) × (name : List ℕ) × (host_values fs ≡ hv ∷ []) × HostValue hv name f.host
+                      × ((profile.now.allowed_hosts ≡ []) ⊎ (member name profile.now.allowed_hosts ≡ true)))
+                 × (singletons_ok profile.now.singleton_fields fs ≡ true)
+                 × (fields_ok profile.now.client_forwarding fs ≡ true)
+                 × (f.kept ≡ kept_fields profile.now.client_forwarding fs)
+                 × (f.canonical_bytes ≤ profile.now.limits.max_header_bytes)
+                 × (length (field_line_text (host_name, f.host)) ≤ profile.now.limits.max_field_line)
+                 × ((idx : ℕ) → elim (get_elem? f.kept idx) [
+                     None ↦ ⊤
+                   | Some p ↦ length (field_line_text p) ≤ profile.now.limits.max_field_line
+                 ])
+                 × (ProfileOk profile.now
+                    → f.canonical_bytes ≡ head_bytes (field_line_text (host_name, f.host) ∷ map field_line_text f.kept))
+        ]
+    }
+{
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut host: Option<Vec<u8>> = None;
+    let mut length: Option<u64> = None;
+    let mut chunked = false;
+    let mut kept: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut canonical_bytes: usize = 0;
+    let mut li = 0;
+    while li < lines.fields.len() {
+        let line = lines.fields[li];
+        let (name, vs, ve) = split(input, line, profile)?;
+        let s = line.start;
+        let value = &input[vs..ve];
+        if profile.is_singleton(&name) && has_seen(&seen, &name) {
+            let reason = if name.as_slice() == b"host" { Reason::DuplicateHost } else { Reason::DuplicateField };
+            return fail(reason, s);
+        }
+        seen.push(name.clone());
+        let n = name.as_slice();
+        let mut strip = false;
+        if n == b"host" {
+            let parsed = match host::parse(value) {
+                Some(h) => h,
+                None => return fail(Reason::BadHost, vs),
+            };
+            if !profile.host_allowed(&parsed.canonical[..parsed.host_len]) {
+                return fail(Reason::HostNotAllowed, vs);
+            }
+            // The canonical form writes `host: ` and the canonical host (§A6); it must fit the limits too (T5).
+            let line_len = 6 + parsed.canonical.len();
+            if line_len > profile.limits().max_field_line {
+                return fail(Reason::FieldLineTooLong, s);
+            }
+            if line_len + 2 > profile.limits().max_header_bytes - canonical_bytes {
+                return fail(Reason::HeadersTooLarge, s);
+            }
+            canonical_bytes += line_len + 2;
+            host = Some(parsed.canonical);
+        } else if n == b"content-length" {
+            // Unreachable under a valid profile (content-length is always a singleton, checked above with
+            // the same reason and offset); kept so that framing never depends on the profile.
+            if length.is_some() {
+                return fail(Reason::DuplicateField, s);
+            }
+            if chunked {
+                return fail(Reason::ClAndTe, s);
+            }
+            let len = match content_length(value) {
+                Some(len) => len,
+                None => return fail(Reason::BadContentLength, vs),
+            };
+            if len > profile.limits().max_body {
+                return fail(Reason::BodyTooLarge, vs);
+            }
+            length = Some(len);
+        } else if n == b"transfer-encoding" {
+            // As for content-length: a second one is already refused as a singleton.
+            if chunked {
+                return fail(Reason::DuplicateField, s);
+            }
+            if length.is_some() {
+                return fail(Reason::ClAndTe, s);
+            }
+            if !eq_ignore_case(value, b"chunked") {
+                return fail(Reason::UnsupportedTe, vs);
+            }
+            chunked = true;
+        } else if n == b"connection" {
+            if !(eq_ignore_case(value, b"close") || eq_ignore_case(value, b"keep-alive")) {
+                return fail(Reason::BadConnection, vs);
+            }
+        } else if n == b"upgrade" {
+            return fail(Reason::UpgradeUnsupported, s);
+        } else if n == b"expect" {
+            if !eq_ignore_case(value, b"100-continue") {
+                return fail(Reason::BadExpect, vs);
+            }
+        } else if n == b"te" {
+            if !eq_ignore_case(value, b"trailers") {
+                return fail(Reason::BadTe, vs);
+            }
+        } else if among(n, &OVERRIDE) {
+            return fail(Reason::OverrideHeader, s);
+        } else if among(n, &FORWARDING) {
+            match profile.client_forwarding() {
+                ClientForwarding::Reject => return fail(Reason::ForwardingHeader, s),
+                ClientForwarding::Strip => strip = true,
+                ClientForwarding::Preserve => {}
+            }
+        }
+        if !strip && !among(n, &STRIPPED) {
+            // `name: value` in the canonical form is one octet longer than a field line written without OWS.
+            let line_len = name.len() + 2 + value.len();
+            if line_len > profile.limits().max_field_line {
+                return fail(Reason::FieldLineTooLong, s);
+            }
+            if line_len + 2 > profile.limits().max_header_bytes - canonical_bytes {
+                return fail(Reason::HeadersTooLarge, s);
+            }
+            canonical_bytes += line_len + 2;
+            kept.push((name, value.to_vec()));
+        }
+        li += 1;
+    }
+    let host = match host {
+        Some(h) => h,
+        None => return fail(Reason::MissingHost, lines.head_end),
+    };
+    let framing = match (length, chunked) {
+        (Some(len), _) => Framing::Length(len),
+        (None, true) => Framing::Chunked,
+        (None, false) => Framing::None,
+    };
+    Ok(Fields { host, kept, framing, canonical_bytes })
+}
+
+/// §A5.1: gives the lowercase name and the value's bounds without OWS.
+#[total]
+fn split(input: &[u8], line: Line, profile: &Profile) -> Result<(Vec<u8>, usize, usize), Fail>
+    requires { (line.start < line.end) × (line.end ≤ length input.now) }
+    ensures {
+        elim result [
+            Err _ ↦ (f : List ℕ × List ℕ) → FieldLine (compat_of profile.now) (line_text input.now line) f → ⊥
+          | Ok r ↦ (r.1 ≤ r.2) × (r.2 ≤ length input.now)
+                 × ((raw : List ℕ) × (r.0 ≡ lowered raw)
+                    × FieldLine (compat_of profile.now) (line_text input.now line) (raw, slice input.now r.1 r.2))
+        ]
+    }
+{
+    let (s, e) = (line.start, line.end);
+    if input[s] == SP || input[s] == HTAB {
+        return fail(Reason::ObsFold, s);
+    }
+    let mut colon = s;
+    while colon < e && input[colon] != b':' {
+        colon += 1;
+    }
+    if colon == e || colon == s {
+        return fail(Reason::BadFieldLine, s);
+    }
+    let mut k = s;
+    while k < colon {
+        let b = input[k];
+        if !is_tchar(b) {
+            let mut only_ws = true;
+            let mut j = k;
+            while j < colon {
+                let c = input[j];
+                if c != SP && c != HTAB {
+                    only_ws = false;
+                    break;
+                }
+                j += 1;
+            }
+            return fail(if only_ws { Reason::SpaceBeforeColon } else { Reason::BadFieldLine }, k);
+        }
+        k += 1;
+    }
+    let mut vs = colon + 1;
+    while vs < e && (input[vs] == SP || input[vs] == HTAB) {
+        vs += 1;
+    }
+    let mut ve = e;
+    while ve > vs && (input[ve - 1] == SP || input[ve - 1] == HTAB) {
+        ve -= 1;
+    }
+    let mut i = vs;
+    while i < ve {
+        let b = input[i];
+        let bad = if b == SP || b == HTAB {
+            false
+        } else if b < 0x20 || b == 0x7F {
+            true
+        } else {
+            b >= 0x80 && !profile.is_compat()
+        };
+        if bad {
+            return fail(Reason::BadFieldChar, i);
+        }
+        i += 1;
+    }
+    Ok((lowercase(&input[s..colon]), vs, ve))
+}
+
+/// §A5.5: `1*19DIGIT`, no leading zeros unless exactly `0`.
+#[total]
+fn content_length(v: &[u8]) -> Option<u64>
+    ensures { elim result [ None ↦ cl_ok v.now ≡ false | Some n ↦ (cl_ok v.now ≡ true) × (n ≡ dec_from 0 v.now) ] }
+{
+    if v.is_empty() || v.len() > 19 || (v.len() > 1 && v[0] == b'0') {
+        return None;
+    }
+    let mut n: u64 = 0;
+    let mut i = 0;
+    while i < v.len() {
+        let b = v[i];
+        if !crate::chars::is_digit(b) {
+            return None;
+        }
+        n = n * 10 + (b - b'0') as u64;
+        i += 1;
+    }
+    Some(n)
+}

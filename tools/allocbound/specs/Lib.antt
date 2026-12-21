@@ -1,0 +1,6 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- From Rattle's tests/programs/noting (crate name changed).
+
+pub mod Allows
+pub from Rattle.bump.specs use Extra, the_heap

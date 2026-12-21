@@ -1,0 +1,303 @@
+//! Ordered allowlist over the decoded RequestView. Denials never resume the search.
+#![dialect(Rattle)]
+
+ghost { use Rattle.safereq_mediation.specs.Access as model };
+
+use crate::json::{lookup, Entry, Value};
+use crate::token::{verify, Verified};
+use crate::{DenyReason, RequestView, Requirement, Rule};
+
+#[derive(Drop, Clone)]
+pub(crate) enum Auth {
+    Missing,
+    Single(Vec<u8>),
+    Invalid,
+}
+
+#[total]
+fn found(name: &[u8], st: bool, x: &Vec<u8>) -> bool
+    ensures { result ≡ model.found name.now st x.now }
+{
+    st || x.as_slice() == name
+}
+
+#[total]
+fn contains(name: &[u8], xs: &[Vec<u8>]) -> bool
+    ensures { result ≡ model.contains name.now xs.now }
+{
+    let mut st = false;
+    for x in xs {
+        st = found(name, st, x);
+    }
+    st
+}
+
+#[total]
+fn included(offered: &[Vec<u8>], st: bool, x: &Vec<u8>) -> bool
+    ensures { result ≡ model.included offered.now st x.now }
+{
+    (st && contains(x, offered))
+}
+
+#[total]
+fn subset(offered: &[Vec<u8>], xs: &[Vec<u8>]) -> bool
+    ensures { result ≡ model.subset offered.now xs.now }
+{
+    let mut st = true;
+    for x in xs {
+        st = included(offered, st, x);
+    }
+    st
+}
+
+#[total]
+fn audience(aud: &[u8], v: Value) -> bool
+    ensures { result ≡ model.audience aud.now v }
+{
+    match v {
+        Value::Text(t) => t.as_slice() == aud,
+        Value::Strings(a) => contains(aud, &a),
+        Value::Number(_) => false,
+        Value::Other => false,
+    }
+}
+
+#[total]
+fn aud_ok(aud: &[u8], v: Option<Value>) -> bool
+    ensures { result ≡ model.aud_ok aud.now v }
+{
+    match v {
+        None => false,
+        Some(x) => audience(aud, x),
+    }
+}
+
+#[total]
+fn roles_ok(roles: &[Vec<u8>], v: Value) -> bool
+    ensures { result ≡ model.roles_ok roles.now v }
+{
+    match v {
+        Value::Text(_) => false,
+        Value::Strings(a) => subset(&a, roles),
+        Value::Number(_) => false,
+        Value::Other => false,
+    }
+}
+
+#[total]
+fn granted(roles: &[Vec<u8>], v: Option<Value>) -> bool
+    ensures { result ≡ model.granted roles.now v }
+{
+    match v {
+        None => roles.len() == 0,
+        Some(x) => roles_ok(roles, x),
+    }
+}
+
+#[total]
+fn permits(aud: &[u8], roles: &[Vec<u8>], claims: &[Entry]) -> bool
+    ensures { result ≡ model.permits aud.now roles.now claims.now }
+{
+    (aud_ok(aud, lookup(b"aud", claims)) && granted(roles, lookup(b"roles", claims)))
+}
+
+#[total]
+fn prefix(pre: &[Vec<u8>], path: &[Vec<u8>]) -> bool
+    ensures { result ≡ model.prefix pre.now path.now }
+{
+    if pre.len() > path.len() {
+        return false;
+    }
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < pre.len() {
+        ok = ok && pre[i].as_slice() == path[i].as_slice();
+        i += 1;
+    }
+    ok
+}
+
+#[total]
+fn matches(view: &RequestView, rule: &Rule) -> bool
+    ensures { result ≡ model.matches view.now rule.now }
+{
+    (contains(&view.method, &rule.methods) && prefix(&rule.prefix, &view.path))
+}
+
+#[total]
+pub(crate) fn first(view: &RequestView, xs: &[Rule]) -> Option<Rule>
+    ensures { result ≡ model.first view.now xs.now }
+{
+    for rule in xs {
+        if matches(view, rule) {
+            return Some(rule.clone());
+        }
+    }
+    None
+}
+
+#[total]
+fn authorization(name: &[u8]) -> bool
+    ensures { result ≡ model.authorization name.now }
+{
+    name == b"authorization"
+}
+
+#[total]
+fn another(st: Auth, value: &Vec<u8>) -> Auth
+    ensures { result ≡ model.another st value.now }
+{
+    match st {
+        Auth::Missing => Auth::Single(value.clone()),
+        Auth::Single(_) => Auth::Invalid,
+        Auth::Invalid => Auth::Invalid,
+    }
+}
+
+#[total]
+fn observe(st: Auth, field: &(Vec<u8>, Vec<u8>)) -> Auth
+    ensures { result ≡ model.observe st field.now }
+{
+    if authorization(&field.0) {
+        another(st, &field.1)
+    } else {
+        st
+    }
+}
+
+#[total]
+fn credentials(xs: &[(Vec<u8>, Vec<u8>)]) -> Auth
+    ensures { result ≡ model.credentials xs.now }
+{
+    let mut st = Auth::Missing;
+    for x in xs {
+        st = observe(st, x);
+    }
+    st
+}
+
+#[total]
+fn strip(xs: &[(Vec<u8>, Vec<u8>)]) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures { result ≡ model.strip xs.now }
+{
+    let mut out = Vec::new();
+    for field in xs {
+        if !authorization(&field.0) {
+            out.push((field.0.clone(), field.1.clone()));
+        }
+    }
+    out
+}
+
+#[total]
+pub(crate) fn strip_authorization(view: &RequestView) -> RequestView
+    ensures { result ≡ model.strip_authorization view.now }
+{
+    let mut query = Vec::new();
+    for pair in &view.query {
+        query.push((pair.0.clone(), pair.1.clone()));
+    }
+    RequestView {
+        method: view.method.clone(),
+        host: view.host.clone(),
+        path: view.path.clone(),
+        path_raw: view.path_raw.clone(),
+        query,
+        query_raw: view.query_raw.clone(),
+        fields: strip(&view.fields),
+        framed: view.framed,
+        body: view.body.clone(),
+    }
+}
+
+#[total]
+fn scheme(value: &[u8]) -> bool
+    ensures { result ≡ model.scheme value.now }
+{
+    safereq_core::eq_ignore_case(value, b"Bearer ")
+}
+
+#[total]
+fn extract(value: Vec<u8>) -> Auth
+    ensures { result ≡ model.extract value }
+{
+    if value.len() > 7 && scheme(&value[..7]) {
+        Auth::Single(value[7..].to_vec())
+    } else {
+        Auth::Invalid
+    }
+}
+
+#[total]
+fn bearer(a: Auth) -> Auth
+    ensures { result ≡ model.bearer a }
+{
+    match a {
+        Auth::Missing => Auth::Missing,
+        Auth::Invalid => Auth::Invalid,
+        Auth::Single(v) => extract(v),
+    }
+}
+
+#[total]
+fn authorized(aud: &[u8], roles: &[Vec<u8>], v: Verified) -> Option<DenyReason>
+    ensures { result ≡ model.authorized aud.now roles.now v }
+{
+    match v {
+        Verified::Bad => Some(DenyReason::BadToken),
+        Verified::Expired => Some(DenyReason::Expired),
+        Verified::Claims(ms) => {
+            if permits(aud, roles, &ms) {
+                None
+            } else {
+                Some(DenyReason::Forbidden)
+            }
+        }
+    }
+}
+
+#[total]
+fn require(key: &[u8], now: u64, aud: &[u8], roles: &[Vec<u8>], a: Auth) -> Option<DenyReason>
+    ensures { result ≡ model.require key.now now aud.now roles.now a }
+{
+    match a {
+        Auth::Missing => Some(DenyReason::MissingToken),
+        Auth::Invalid => Some(DenyReason::BadToken),
+        Auth::Single(t) => authorized(aud, roles, verify(key, now, &t)),
+    }
+}
+
+#[total]
+fn enforce(key: &[u8], now: u64, view: &RequestView, req: Requirement) -> Option<DenyReason>
+    ensures { result ≡ model.enforce key.now now view.now req }
+{
+    match req {
+        Requirement::Public => None,
+        Requirement::Token { aud, roles } => {
+            require(key, now, &aud, &roles, bearer(credentials(&view.fields)))
+        }
+    }
+}
+
+#[total]
+pub(crate) fn reason(key: &[u8], now: u64, view: &RequestView, rule: Option<Rule>) -> Option<DenyReason>
+    ensures { result ≡ model.reason key.now now view.now rule }
+{
+    match rule {
+        None => Some(DenyReason::NoRule),
+        Some(r) => enforce(key, now, view, r.requirement),
+    }
+}
+
+#[total]
+pub(crate) fn status(reason: DenyReason) -> u16
+    ensures { result ≡ model.status reason }
+{
+    match reason {
+        DenyReason::Forbidden => 403,
+        DenyReason::NoRule => 403,
+        DenyReason::MissingToken => 401,
+        DenyReason::BadToken => 401,
+        DenyReason::Expired => 401,
+    }
+}

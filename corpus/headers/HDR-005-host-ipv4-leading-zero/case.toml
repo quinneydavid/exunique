@@ -1,0 +1,8 @@
+id     = "HDR-005"
+title  = "Host IPv4 address with leading zero octet rejected"
+mode   = ["strict", "compat"]
+expect = "reject"
+reason = "bad_host"
+refs   = ["RFC 3986 §3.2.2", "SPEC §A5.3"]
+tags   = ["headers", "host", "ipv4"]
+source = 'GET / HTTP/1.1\r\nHost: 192.0.2.010\r\n\r\n'

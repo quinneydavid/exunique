@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Adapted from Rattle's tests/programs/noting; modified for Exunique's allocation-bound test (one allowance
+-- removed).
+
+-- A global allocator has to say this: what each function may do. The driver (Rust dialect) is unrestricted.
+from Prim.Native.String use String
+from RattleDescriptions.Mode use Allowance, allocations, fallible_allocations
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
+allowances = [
+  ("", fallible_allocations),
+]
