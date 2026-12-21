@@ -46,4 +46,13 @@ Classes, per case and target:
 - `partial`: the origin received one incomplete request: the target streamed the start of the request (a body
   cut short, or one it later found malformed) and stopped.
 
+**WAF export test.** `make -C harness waf` starts ModSecurity v3 (nginx 1.30.9, the owasp/modsecurity-crs image
+without CRS) and Coraza (Caddy 2.11.9 with coraza-caddy v2.7.1), each loading only
+`rules/modsecurity/exunique-<mode>.conf` (ports `18107`–`18110`, compose profile `waf`), sends the corpus through
+them in each mode, and runs `waf/check.sh`: it fails on any refusal of a request `check()` accepts, and on any
+request a WAF let through whose rule is exported, unless `waf/known.tsv` explains it (each entry is the engine's
+server changing the request before the rules run). Requests whose rule needs the raw bytes are only counted.
+`WAF_MUTATIONS=10` adds the generated mutations; those fail only on a refusal of an accepted request.
+`WAF_MUTATIONS=10` adds the generated mutations; those fail only on a refusal of an accepted request.
+
 The `sanitizer` target is the control: it must show only agree classes, every accept `byte_identical`.

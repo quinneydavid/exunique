@@ -34,6 +34,12 @@ Also read `third_party/rattle/rattle/docs/GUIDE.md` once, and `third_party/rattl
   `case.toml` adds `source` / `canonical_source` and, for accepts, an optional `view_query` (decoded query, one `name=value` per parameter; all mkreq escapes) to §C2's keys; regenerate the .bin files with
   `mkreq --corpus corpus`, never edit them by hand (`.gitattributes`: `*.bin binary`).
   A case whose expectation differs in compat mode gets a second folder with id suffix `C` (e.g. `SMG-011C`).
+- `rules/catalogue.toml`: the rules catalogue source (plain rule, why, compat, WAF export per reason code; attacks
+  with refs, rules and cases). `tools/rules/` (`rulegen`, Rust dialect) joins it with core's `Reason::ALL` and the
+  corpus and generates `RULES.md`, `rules/rules.json` and `rules/modsecurity/exunique-{strict,compat}.conf`:
+  `make rules`, never edit those by hand; `//tools/rules:rules_test` fails when they are stale. The WAF export is
+  tested in ModSecurity v3 and Coraza by `make -C harness waf` (`harness/waf/`: configs, `check.sh`, and
+  `known.tsv`, the gaps where the engine's server changes the request before the rules run).
 - `adapters/sanitizer/`: the sanitizer hop (`safereq_sanitizer`, logic in `lib/`, Rust dialect). One request per
   connection (§A9). It never frames HTTP itself: it reads until `check()` gives a verdict and waits for more only
   while a Reject's offset equals the buffer length (proved: every proper prefix of an accepted request is
@@ -98,6 +104,12 @@ Also read `third_party/rattle/rattle/docs/GUIDE.md` once, and `third_party/rattl
 - The harness does not fork HTTP Garden (§C3 prefers it "if its license permits"): it is GPL-3.0, which would carry
   into this repo, and it builds every server from source. The harness uses the official images, pinned by digest,
   with minimal default configs.
+
+- The rules catalogue covers request-parsing ambiguity only; its coverage table names what is outside (injection,
+  body formats, HTTP/2, responses). Harness findings about specific gateways stay out of it (responsible
+  disclosure): their request shapes appear as the generic mutation rows.
+- SecRule ids are `5690000 + 10 n + k` (unregistered range). Exported SecRules must work in both ModSecurity's PCRE
+  and Coraza's RE2: no lookaround or backreferences (write `\x27` for a quote inside a character class).
 
 ### Mediation (§B5)
 

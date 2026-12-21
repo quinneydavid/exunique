@@ -1,0 +1,11 @@
+# Known WAF export gaps: target<TAB>mode (strict, compat or both)<TAB>case<TAB>why. Each is the server in front of
+# the engine changing the request before the rules run; RULES.md's export notes describe the class.
+coraza	both	PTH-014	Go's URL parser re-encodes # as %23 before Coraza sees the target, and %23 is valid.
+coraza	both	SMG-001	Go drops Content-Length when Transfer-Encoding: chunked is present, so Coraza sees one framing field.
+coraza	both	SMG-002	Go merges identical duplicate Content-Length fields into one before Coraza sees them.
+modsecurity	both	SMG-020	libmodsecurity rebuilds REQUEST_LINE from the parsed method, target and version: the double space is gone.
+modsecurity	both	PTH-015	nginx passes ModSecurity only the path of an absolute-form target, in REQUEST_URI_RAW and REQUEST_LINE alike.
+modsecurity	strict	PTH-016	nginx passes ModSecurity only the path of an absolute-form target.
+modsecurity	strict	PTH-016C	nginx passes ModSecurity only the path of an absolute-form target.
+modsecurity	both	PTH-020C	nginx passes ModSecurity only the path of an absolute-form target.
+coraza	compat	PTH-015	Go replaces the Host field with an absolute-form target's authority (RFC 9112 §3.2.2) before Coraza runs, so they always match.

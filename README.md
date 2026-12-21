@@ -63,6 +63,12 @@ $ printf 'GET /%%7Euser/%%41bc HTTP/1.1\r\nHOST: Example.COM\r\n\r\n' | safereq 
 The second request's canonical form is `GET /~user/Abc HTTP/1.1`, `host: example.com`: unreserved escapes
 decoded, names and host lowercased. Checking it again gives the same bytes.
 
+**Reuse the rules.** [RULES.md](RULES.md) lists every rule with the attack it stops and the corpus case that pins
+it, plus a coverage table from 2000's IIS Unicode traversal to this year's CVEs, and what lies outside.
+`rules/rules.json` is the same catalogue for programs, with each case's exact bytes as conformance vectors.
+`rules/modsecurity/` exports the rules a WAF can express (40 of 56) as ModSecurity v3 / Coraza SecRules: an
+approximation without the proof, tested against the corpus in both engines (`make -C harness waf`).
+
 ## Quick start
 
     git clone https://github.com/quinneydavid/exunique && cd exunique

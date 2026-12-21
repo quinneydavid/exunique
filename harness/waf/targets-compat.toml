@@ -1,0 +1,5 @@
+# WAF export test targets for compat mode (`make waf`; ports match compose.yaml).
+targets = [
+  "modsecurity=127.0.0.1:18108",
+  "coraza=127.0.0.1:18110",
+]

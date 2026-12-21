@@ -1,1 +1,1 @@
-exports_files(["SPEC.md"])
+exports_files(["SPEC.md", "RULES.md"])
