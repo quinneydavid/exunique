@@ -1,0 +1,10 @@
+schema = 1
+name = "safereq_core"
+kind = "lib"
+version = "0.1.0"
+toolchain = "0.3.58"
+description = "Checks an HTTP/1.1 request and accepts it only if it has exactly one reading"
+homepage = "https://github.com/quinneydavid/exunique"
+license = "Apache-2.0"
+
+[dependencies]

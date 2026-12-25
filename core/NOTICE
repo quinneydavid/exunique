@@ -1,0 +1,9 @@
+Exunique
+Copyright 2026 David Quinney
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+tools/allocbound/ contains files adapted from Rattle's tests/programs/noting
+(https://github.com/anthropics/rattle), Copyright 2026 Anthropic PBC, licensed
+under the Apache License, Version 2.0. Rattle itself is a git submodule in
+third_party/rattle under its own license.
